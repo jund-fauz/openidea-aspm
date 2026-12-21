@@ -1,0 +1,301 @@
+id = "internal-tools.aspm"
+name = "ASPM"
+version = "0.1.0"
+description = "Controls the ASPM Windows desktop app (Apps Script Project Manager) from OpenIDEA: pull, push, diff, merge, stash and run Google Apps Script projects."
+authors = ["Internal Tools"]
+categories = ["tools"]
+change-notes = "0.1.0: first version, ported from the WebStorm plugin ASPM 1.12.1."
+engines.openidea = "^1.25"
+wasm = "dist/plugin.wasm"
+# The connection reports push and sync questions, so it is opened without waiting for a command.
+activation = ["on-startup-finished", "on-view:*", "on-command:*", "on-event:websocket-ready", "on-event:file-saved", "on-event:project-closed"]
+
+[capabilities]
+required = ["project.read", "editor.read", "events", "storage", "net:127.0.0.1", "process:powershell"]
+optional = ["ide.commands"]
+
+[capabilities.reasons]
+"project.read" = "Matches the open folder with its ASPM project and finds .clasp.json."
+"editor.read" = "Finds the project of the current file, and unsaved files before a push or pull."
+"events" = "Receives ASPM's state, log and questions."
+"storage" = "Remembers the ASPM executable you chose."
+"net:127.0.0.1" = "Listens to the ASPM desktop app on this PC (port 47821)."
+"process:powershell" = "Sends commands to the ASPM desktop app and starts it."
+"ide.commands" = "Runs Save All before ASPM reads the files. Without it you are asked to save first."
+
+[[contributes.views]]
+id = "projects"
+title = "ASPM"
+icon = "icons/aspm.svg"
+location = "right"
+group = "aspm"
+
+[[contributes.views]]
+id = "diff"
+title = "ASPM Diff"
+icon = "diff"
+location = "right"
+group = "aspm"
+when = "plugin.internal-tools.aspm.diff"
+
+[[contributes.views]]
+id = "form"
+title = "ASPM Edit"
+icon = "edit"
+location = "right"
+group = "aspm"
+when = "plugin.internal-tools.aspm.form"
+
+[[contributes.providers]]
+kinds = ["gutter-actions", "code-lenses"]
+languages = ["javascript", "typescript", "json", "html", "plaintext"]
+
+[[contributes.commands]]
+id = "push"
+title = "Push Current Project"
+category = "ASPM"
+icon = "git-push"
+
+[[contributes.commands]]
+id = "run"
+title = "Run Function in Chrome..."
+category = "ASPM"
+icon = "run"
+
+[[contributes.commands]]
+id = "stop"
+title = "Stop Running Function"
+category = "ASPM"
+icon = "stop"
+
+[[contributes.commands]]
+id = "pull"
+title = "Pull Current Project"
+category = "ASPM"
+icon = "git-pull"
+
+[[contributes.commands]]
+id = "diff"
+title = "Diff / Merge / Stash Current Project..."
+category = "ASPM"
+icon = "diff"
+
+[[contributes.commands]]
+id = "toggle-pin"
+title = "Toggle Pin Current Project"
+category = "ASPM"
+icon = "pin"
+
+[[contributes.commands]]
+id = "add"
+title = "Add Project..."
+category = "ASPM"
+icon = "plus"
+
+[[contributes.commands]]
+id = "settings"
+title = "Settings..."
+category = "ASPM"
+icon = "settings"
+
+[[contributes.commands]]
+id = "open-aspm"
+title = "Open ASPM Desktop App"
+category = "ASPM"
+icon = "external-link"
+
+[[contributes.commands]]
+id = "set-path"
+title = "Set ASPM Executable Path..."
+category = "ASPM"
+
+[[contributes.commands]]
+id = "claspignore"
+title = "Edit .claspignore..."
+category = "ASPM"
+
+[[contributes.commands]]
+id = "edit"
+title = "Edit Project..."
+category = "ASPM"
+icon = "edit"
+
+[[contributes.commands]]
+id = "archive"
+title = "Archive Project"
+category = "ASPM"
+icon = "archive"
+
+[[contributes.commands]]
+id = "restore"
+title = "Restore Project"
+category = "ASPM"
+
+[[contributes.commands]]
+id = "delete"
+title = "Delete Project from ASPM..."
+category = "ASPM"
+icon = "trash"
+
+[[contributes.commands]]
+id = "log"
+title = "Show Log"
+category = "ASPM"
+
+[[contributes.commands]]
+id = "refresh"
+title = "Refresh"
+category = "ASPM"
+icon = "refresh"
+
+# Run by the gutter, code lenses, notifications and views.
+[[contributes.commands]]
+id = "run-function"
+title = "ASPM: Push & Run Function"
+hidden = true
+
+[[contributes.commands]]
+id = "use-local"
+title = "ASPM: Use Local"
+hidden = true
+
+[[contributes.commands]]
+id = "use-theirs"
+title = "ASPM: Use Theirs"
+hidden = true
+
+[[contributes.commands]]
+id = "file-diff"
+title = "ASPM: Diff File's Project"
+hidden = true
+
+[[contributes.commands]]
+id = "answer"
+title = "ASPM: Answer ASPM's Question"
+hidden = true
+
+[[contributes.commands]]
+id = "answer-push"
+title = "ASPM: Answer Push Question"
+hidden = true
+
+[[contributes.commands]]
+id = "answer-sync"
+title = "ASPM: Answer Sync Question"
+hidden = true
+
+[[contributes.commands]]
+id = "prompt-url"
+title = "ASPM: Open Page of Push Question"
+hidden = true
+
+[[contributes.commands]]
+id = "get-aspm"
+title = "ASPM: Get ASPM from the Microsoft Store"
+hidden = true
+
+[[contributes.menus]]
+menu = "tools"
+command = "push"
+
+[[contributes.menus]]
+menu = "tools"
+command = "run"
+
+[[contributes.menus]]
+menu = "tools"
+command = "stop"
+
+[[contributes.menus]]
+menu = "tools"
+command = "pull"
+
+[[contributes.menus]]
+menu = "tools"
+command = "diff"
+
+[[contributes.menus]]
+menu = "tools"
+command = "toggle-pin"
+
+[[contributes.menus]]
+menu = "tools"
+command = "add"
+
+[[contributes.menus]]
+menu = "tools"
+command = "settings"
+
+[[contributes.menus]]
+menu = "tools"
+command = "open-aspm"
+
+[[contributes.menus]]
+menu = "tools"
+command = "set-path"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "projects"
+command = "push"
+when = "viewItemKind == project || viewItemKind == pinned"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "projects"
+command = "pull"
+when = "viewItemKind == project || viewItemKind == pinned"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "projects"
+command = "diff"
+when = "viewItemKind == project || viewItemKind == pinned"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "projects"
+command = "run"
+when = "viewItemKind == project || viewItemKind == pinned"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "projects"
+command = "stop"
+when = "viewItemKind == project || viewItemKind == pinned"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "projects"
+command = "toggle-pin"
+when = "viewItemKind == project || viewItemKind == pinned"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "projects"
+command = "claspignore"
+when = "viewItemKind == project || viewItemKind == pinned"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "projects"
+command = "edit"
+when = "viewItemKind == project || viewItemKind == pinned"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "projects"
+command = "archive"
+when = "viewItemKind == project"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "projects"
+command = "restore"
+when = "viewItemKind == archived"
+
+[[contributes.menus]]
+menu = "viewItem.context"
+view = "projects"
+command = "delete"
+when = "viewItemKind == project || viewItemKind == pinned || viewItemKind == archived"
