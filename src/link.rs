@@ -7,7 +7,9 @@
 
 use crate::compat::PROTOCOL_VERSION;
 use openidea_plugin::Error;
-use openidea_plugin::host::{self, Child, Command, Project, ProcessOptions, WebSocket, WebSocketRequest};
+use openidea_plugin::host::{
+    self, Child, Command, ProcessOptions, Project, WebSocket, WebSocketRequest,
+};
 use serde_json::Value;
 
 pub const URL: &str = "ws://127.0.0.1:47821";
@@ -30,16 +32,29 @@ fn headers() -> Vec<(String, String)> {
 
 pub fn connect(project: &Project) -> Result<WebSocket, Error> {
     // The IDE allows `ws` on the loopback interface; the SDK's mock knows `wss` only.
-    let url = if cfg!(test) { URL.replace("ws:", "wss:") } else { URL.into() };
-    WebSocket::connect(project, &WebSocketRequest { url, headers: headers(), subprotocol: String::new() })
+    let url = if cfg!(test) {
+        URL.replace("ws:", "wss:")
+    } else {
+        URL.into()
+    };
+    WebSocket::connect(
+        project,
+        &WebSocketRequest {
+            url,
+            headers: headers(),
+            subprotocol: String::new(),
+        },
+    )
 }
 
 /// The command that sends its stdin to `url` as one text frame and prints the message answering
 /// `req_id`. Exit code 2: nothing listens there; 3: no answer in time.
 pub fn send_command(url: &str, req_id: &str, timeout_ms: u32) -> Command {
     // Single quotes only and one line, so the script survives Windows command-line quoting.
-    let headers: String =
-        headers().iter().map(|(n, v)| format!("$ws.Options.SetRequestHeader('{n}','{v}'); ")).collect();
+    let headers: String = headers()
+        .iter()
+        .map(|(n, v)| format!("$ws.Options.SetRequestHeader('{n}','{v}'); "))
+        .collect();
     let script = format!(
         "$ErrorActionPreference='Stop'; \
          $m=New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($m); $msg=$m.ToArray(); \
@@ -104,14 +119,34 @@ pub struct Call<T> {
 
 impl<T> Call<T> {
     /// `message` must be an object; it gets the call's id as `reqId`.
-    pub fn start(id: String, mut message: Value, timeout_ms: u32, project: &Project, then: T) -> Result<Self, Error> {
+    pub fn start(
+        id: String,
+        mut message: Value,
+        timeout_ms: u32,
+        project: &Project,
+        then: T,
+    ) -> Result<Self, Error> {
         message["reqId"] = Value::String(id.clone());
-        let options = ProcessOptions { max_output_bytes: None, buffer_bytes: Some(4 << 20) };
-        let child = host::start_stream(&send_command(URL, &id, timeout_ms), Some(project), Some(options))?;
+        let options = ProcessOptions {
+            max_output_bytes: None,
+            buffer_bytes: Some(4 << 20),
+        };
+        let child = host::start_stream(
+            &send_command(URL, &id, timeout_ms),
+            Some(project),
+            Some(options),
+        )?;
         child.write(&message.to_string())?;
         child.close_stdin()?;
         host::schedule(&id, POLL_MS)?;
-        Ok(Self { id, message, then, child, out: String::new(), err: String::new() })
+        Ok(Self {
+            id,
+            message,
+            then,
+            child,
+            out: String::new(),
+            err: String::new(),
+        })
     }
 
     /// The answer, or why there is none, once there is one.
@@ -134,7 +169,8 @@ impl<T> Call<T> {
 
 fn answer(status: i32, out: &str, err: &str) -> Result<Value, String> {
     match status {
-        0 => serde_json::from_str(out).map_err(|e| format!("ASPM sent an answer this plugin can't read: {e}")),
+        0 => serde_json::from_str(out)
+            .map_err(|e| format!("ASPM sent an answer this plugin can't read: {e}")),
         2 => Err("ASPM isn't running. Open the ASPM desktop app first.".into()),
         3 => Err("ASPM didn't answer in time.".into()),
         _ => Err(format!("Could not reach ASPM: {}", err.trim())),

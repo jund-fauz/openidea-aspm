@@ -16,8 +16,8 @@ use link::Call;
 use model::{Diff, ProjectItem, PushPrompt, State, SyncPrompt, name_from_path, slashes};
 use openidea_plugin::host::{self, Project, WebSocket, storage};
 use openidea_plugin::{
-    Context, Error, Event, FileDialog, Invocation, NotificationAction, NotificationLevel, PickItem, Plugin,
-    register_plugin,
+    Context, Error, Event, FileDialog, Invocation, NotificationAction, NotificationLevel, PickItem,
+    Plugin, register_plugin,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -38,11 +38,21 @@ enum Then {
     Pull(ProjectItem),
     PickFunction(ProjectItem),
     /// Show the comparison in the window at `root`.
-    Diff { root: String, path: String },
+    Diff {
+        root: String,
+        path: String,
+    },
     /// Compare again in the window at `root`.
-    Sync { root: String, title: &'static str },
+    Sync {
+        root: String,
+        title: &'static str,
+    },
     /// For the form with this id in the window at `root`.
-    Form { root: String, form: u64, kind: FormReply },
+    Form {
+        root: String,
+        form: u64,
+        kind: FormReply,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -92,11 +102,17 @@ fn fail(title: &str, text: &str) {
 }
 
 fn root_of(ctx: &Invocation) -> String {
-    ctx.project().and_then(|p| p.root().ok()).map(|r| slashes(&r)).unwrap_or_default()
+    ctx.project()
+        .and_then(|p| p.root().ok())
+        .map(|r| slashes(&r))
+        .unwrap_or_default()
 }
 
 fn project_at(root: &str) -> Option<Project> {
-    host::projects().ok()?.into_iter().find(|p| p.root().is_ok_and(|r| slashes(&r) == root))
+    host::projects()
+        .ok()?
+        .into_iter()
+        .find(|p| p.root().is_ok_and(|r| slashes(&r) == root))
 }
 
 fn refresh_views() {
@@ -110,7 +126,11 @@ fn save_all() -> Result<(), Error> {
     if host::execute_command("file.save", None).is_ok() {
         return Ok(());
     }
-    let dirty: Vec<String> = host::open_editors()?.into_iter().filter(|e| e.dirty).map(|e| e.path).collect();
+    let dirty: Vec<String> = host::open_editors()?
+        .into_iter()
+        .filter(|e| e.dirty)
+        .map(|e| e.path)
+        .collect();
     if dirty.is_empty() {
         return Ok(());
     }
@@ -146,7 +166,9 @@ impl Main {
 
     fn receive(&mut self) {
         while let Some(link) = &self.link {
-            let Ok(batch) = link.drain(32) else { return self.disconnected() };
+            let Ok(batch) = link.drain(32) else {
+                return self.disconnected();
+            };
             let empty = batch.messages.is_empty();
             for message in batch.messages {
                 if let Ok(message) = serde_json::from_slice(&message) {
@@ -189,11 +211,16 @@ impl Main {
                 let _ = host::output_append(LOG, &text("text"));
             }
             "log" => {
-                let _ = host::output_append(LOG, &format!("{}\n", text("line").trim_end_matches(['\r', '\n'])));
+                let _ = host::output_append(
+                    LOG,
+                    &format!("{}\n", text("line").trim_end_matches(['\r', '\n'])),
+                );
             }
             "clone_finished" | "sync_changed" => self.files_changed(&text("path")),
             "push_prompt" => {
-                let Ok(prompt) = serde_json::from_value::<PushPrompt>(message) else { return };
+                let Ok(prompt) = serde_json::from_value::<PushPrompt>(message) else {
+                    return;
+                };
                 if self.push.as_ref() != Some(&prompt) {
                     self.question += 1;
                     self.announce_push(&prompt);
@@ -202,7 +229,9 @@ impl Main {
                 host::refresh_view("projects");
             }
             "sync_prompt" => {
-                let Ok(prompt) = serde_json::from_value::<SyncPrompt>(message) else { return };
+                let Ok(prompt) = serde_json::from_value::<SyncPrompt>(message) else {
+                    return;
+                };
                 if self.sync.as_ref() != Some(&prompt) {
                     self.question += 1;
                     self.announce_sync(&prompt);
@@ -230,7 +259,12 @@ impl Main {
         if let Some(text) = compat::app_warning(state) {
             self.warned = true;
             let update = [NotificationAction::new("Update ASPM...", "get-aspm")];
-            let _ = host::notify_with_actions(NotificationLevel::Warning, "Update ASPM", &text, &update);
+            let _ = host::notify_with_actions(
+                NotificationLevel::Warning,
+                "Update ASPM",
+                &text,
+                &update,
+            );
         } else if let Some(text) = compat::plugin_warning(state) {
             self.warned = true;
             host::notify(NotificationLevel::Warning, "Update the ASPM plugin", &text);
@@ -246,7 +280,10 @@ impl Main {
             .into_iter()
             .find(|p| p.root().is_ok_and(|r| name_from_path(&r) == name));
         let title = format!("{title} - {name}");
-        let shown = owner.is_some_and(|p| p.notify(NotificationLevel::Warning, &title, body, actions).is_ok());
+        let shown = owner.is_some_and(|p| {
+            p.notify(NotificationLevel::Warning, &title, body, actions)
+                .is_ok()
+        });
         if !shown {
             let _ = host::notify_with_actions(NotificationLevel::Warning, &title, body, actions);
         }
@@ -255,7 +292,8 @@ impl Main {
     fn announce_push(&self, p: &PushPrompt) {
         let (yes, no) = ui::push_answers(p);
         let button = |label: &str, answer: &str| {
-            NotificationAction::new(label, "answer-push").argument(format!("{answer}:{}", self.question))
+            NotificationAction::new(label, "answer-push")
+                .argument(format!("{answer}:{}", self.question))
         };
         let mut actions = vec![button(yes, "yes"), button(no, "no")];
         if p.url.is_some() {
@@ -266,9 +304,14 @@ impl Main {
 
     fn announce_sync(&self, p: &SyncPrompt) {
         let button = |label: &str, answer: &str| {
-            NotificationAction::new(label, "answer-sync").argument(format!("{answer}:{}", self.question))
+            NotificationAction::new(label, "answer-sync")
+                .argument(format!("{answer}:{}", self.question))
         };
-        let actions = [button(&p.primary, "primary"), button(&p.secondary, "secondary"), button("Cancel", "cancel")];
+        let actions = [
+            button(&p.primary, "primary"),
+            button(&p.secondary, "secondary"),
+            button("Cancel", "cancel"),
+        ];
         Self::announce(&p.name, &p.title, &ui::sync_text(p), &actions);
     }
 
@@ -281,14 +324,22 @@ impl Main {
     }
 
     fn answer_push(&mut self, ctx: &Invocation, yes: bool) -> Result<(), Error> {
-        self.call(ctx, json!({ "cmd": "push_prompt_answer", "answer": yes }), Then::Report("Push Error"))?;
+        self.call(
+            ctx,
+            json!({ "cmd": "push_prompt_answer", "answer": yes }),
+            Then::Report("Push Error"),
+        )?;
         self.push = None;
         host::refresh_view("projects");
         Ok(())
     }
 
     fn answer_sync(&mut self, ctx: &Invocation, answer: &str) -> Result<(), Error> {
-        self.call(ctx, json!({ "cmd": "sync_prompt_answer", "answer": answer }), Then::Report("Sync Error"))?;
+        self.call(
+            ctx,
+            json!({ "cmd": "sync_prompt_answer", "answer": answer }),
+            Then::Report("Sync Error"),
+        )?;
         self.sync = None;
         host::refresh_view("projects");
         Ok(())
@@ -312,7 +363,9 @@ impl Main {
             if let Some(url) = &p.url {
                 items.insert(0, PickItem::new("url", "Open Page").description(url));
             }
-            match host::pick(&format!("{} - {}: {}", p.title, p.name, p.question), &items)?.as_deref() {
+            match host::pick(&format!("{} - {}: {}", p.title, p.name, p.question), &items)?
+                .as_deref()
+            {
                 Some("url") => host::open_url(p.url.as_deref().unwrap_or_default())?,
                 Some(answer) => return self.answer_push(ctx, answer == "yes"),
                 None => {}
@@ -342,7 +395,8 @@ impl Main {
             _ => 30_000,
         };
         let id = format!("call-{}", self.new_id());
-        self.calls.push(Call::start(id, message, timeout, project, then)?);
+        self.calls
+            .push(Call::start(id, message, timeout, project, then)?);
         Ok(())
     }
 
@@ -363,7 +417,9 @@ impl Main {
     }
 
     fn poll_call(&mut self, id: &str, ctx: &Invocation) {
-        let Some(i) = self.calls.iter().position(|c| c.id == id) else { return };
+        let Some(i) = self.calls.iter().position(|c| c.id == id) else {
+            return;
+        };
         match self.calls[i].poll() {
             None => {
                 let _ = host::schedule(id, link::POLL_MS);
@@ -384,7 +440,9 @@ impl Main {
         match (then, answer) {
             // The command's name before ASPM called it Pull
             (Then::Pull(p), Err(e)) if e == "Unknown command." => {
-                if let Err(e) = self.call_project(ctx, "clone", &p, Value::Null, Then::Report("Pull Error")) {
+                if let Err(e) =
+                    self.call_project(ctx, "clone", &p, Value::Null, Then::Report("Pull Error"))
+                {
                     fail("Pull Error", &e.to_string());
                 }
             }
@@ -400,12 +458,16 @@ impl Main {
                 }
             }
             (Then::Diff { root, path }, answer) => {
-                let Some(panel) = self.panels.get_mut(&root).and_then(|p| p.diff.as_mut()) else { return };
+                let Some(panel) = self.panels.get_mut(&root).and_then(|p| p.diff.as_mut()) else {
+                    return;
+                };
                 if !panel.project.is_at(&path) {
                     return;
                 }
                 panel.busy = None;
-                match answer.and_then(|v| serde_json::from_value::<Diff>(v).map_err(|e| e.to_string())) {
+                match answer
+                    .and_then(|v| serde_json::from_value::<Diff>(v).map_err(|e| e.to_string()))
+                {
                     Ok(diff) => {
                         panel.diff = Some(diff);
                         panel.error = None;
@@ -420,7 +482,9 @@ impl Main {
                 }
                 self.compare(&root);
             }
-            (Then::Form { root, form, kind }, answer) => self.form_answered(&root, form, kind, answer, ctx),
+            (Then::Form { root, form, kind }, answer) => {
+                self.form_answered(&root, form, kind, answer, ctx)
+            }
         }
     }
 
@@ -428,16 +492,31 @@ impl Main {
 
     /// Asks for the comparison shown in the window at `root` again.
     fn compare(&mut self, root: &str) {
-        let Some(panel) = self.panels.get_mut(root).and_then(|p| p.diff.as_mut()) else { return };
+        let Some(panel) = self.panels.get_mut(root).and_then(|p| p.diff.as_mut()) else {
+            return;
+        };
         let path = panel.project.path.clone();
         let message = json!({ "cmd": "diff", "id": panel.project.id, "path": path });
         panel.busy = Some("Reading local files and fetching from Google...".into());
         // Only the newest answer counts
-        self.calls.retain(|c| !matches!(&c.then, Then::Diff { root: r, .. } if r == root));
+        self.calls
+            .retain(|c| !matches!(&c.then, Then::Diff { root: r, .. } if r == root));
         let sent = project_at(root)
             .ok_or_else(|| Error::from("The project was closed."))
-            .and_then(|p| self.call_in(&p, message, Then::Diff { root: root.into(), path }));
-        if let (Err(e), Some(panel)) = (sent, self.panels.get_mut(root).and_then(|p| p.diff.as_mut())) {
+            .and_then(|p| {
+                self.call_in(
+                    &p,
+                    message,
+                    Then::Diff {
+                        root: root.into(),
+                        path,
+                    },
+                )
+            });
+        if let (Err(e), Some(panel)) = (
+            sent,
+            self.panels.get_mut(root).and_then(|p| p.diff.as_mut()),
+        ) {
             panel.busy = None;
             panel.error = Some(e.to_string());
         }
@@ -465,7 +544,11 @@ impl Main {
     fn saved(&mut self, file: &str) {
         self.compare_where(|d| {
             let rel = d.project.relative(file);
-            rel.is_some_and(|rel| d.diff.as_ref().is_some_and(|diff| diff.conflict(&rel).is_some()))
+            rel.is_some_and(|rel| {
+                d.diff
+                    .as_ref()
+                    .is_some_and(|diff| diff.conflict(&rel).is_some())
+            })
         });
     }
 
@@ -473,8 +556,13 @@ impl Main {
         self.require(compat::DIFF, "Diff")?;
         save_all()?;
         let root = root_of(ctx);
-        self.panels.entry(root.clone()).or_default().diff =
-            Some(DiffPanel { project: p, diff: None, error: None, busy: None, selected: None });
+        self.panels.entry(root.clone()).or_default().diff = Some(DiffPanel {
+            project: p,
+            diff: None,
+            error: None,
+            busy: None,
+            selected: None,
+        });
         host::set_context("diff", true)?;
         self.compare(&root);
         host::reveal_view("diff")
@@ -492,7 +580,16 @@ impl Main {
         save_all()?;
         let root = root_of(ctx);
         let extra = file.map_or(Value::Null, |f| json!({ "file": f }));
-        self.call_project(ctx, op, p, extra, Then::Sync { root: root.clone(), title })?;
+        self.call_project(
+            ctx,
+            op,
+            p,
+            extra,
+            Then::Sync {
+                root: root.clone(),
+                title,
+            },
+        )?;
         if let Some(panel) = self.panels.get_mut(&root).and_then(|p| p.diff.as_mut()) {
             panel.busy = Some(format!("{title}..."));
         }
@@ -501,46 +598,81 @@ impl Main {
     }
 
     /// Keeps one side of a conflicted file whole, after asking: the local one, or `theirs`.
-    fn take_side(&mut self, ctx: &Invocation, p: &ProjectItem, file: &str, theirs: Option<&str>) -> Result<(), Error> {
+    fn take_side(
+        &mut self,
+        ctx: &Invocation,
+        p: &ProjectItem,
+        file: &str,
+        theirs: Option<&str>,
+    ) -> Result<(), Error> {
         self.require(compat::MERGE_TOOL, "Use Local / Use Google")?;
         let side = theirs.unwrap_or("local");
-        let body = format!("Keep the {side} version of {file} whole?\nThe other side's changes to this file are dropped.");
+        let body = format!(
+            "Keep the {side} version of {file} whole?\nThe other side's changes to this file are dropped."
+        );
         if !host::confirm(&format!("Resolve {file}"), &body)? {
             return Err(Error::Cancelled);
         }
-        self.sync_op(ctx, p, if theirs.is_some() { "use_remote" } else { "use_local" }, "Resolve", Some(file))
+        self.sync_op(
+            ctx,
+            p,
+            if theirs.is_some() {
+                "use_remote"
+            } else {
+                "use_local"
+            },
+            "Resolve",
+            Some(file),
+        )
     }
 
     // ---- Run ----
 
-    fn pick_function(&mut self, p: &ProjectItem, answer: &Value, ctx: &Invocation) -> Result<(), Error> {
+    fn pick_function(
+        &mut self,
+        p: &ProjectItem,
+        answer: &Value,
+        ctx: &Invocation,
+    ) -> Result<(), Error> {
         // No function has this name
         const OTHER: &str = "...";
-        let functions: Vec<(String, String)> = serde_json::from_value(answer["functions"].clone()).unwrap_or_default();
+        let functions: Vec<(String, String)> =
+            serde_json::from_value(answer["functions"].clone()).unwrap_or_default();
         let mut items: Vec<PickItem> = functions
             .iter()
             .map(|(name, file)| PickItem::new(name, name).description(&format!("in {file}.gs")))
             .collect();
-        items.push(PickItem::new(OTHER, "Enter a function name...").description("The extension searches every file"));
-        let picked = host::pick(&format!("Run Function - {}", p.name()), &items)?.ok_or(Error::Cancelled)?;
+        items.push(
+            PickItem::new(OTHER, "Enter a function name...")
+                .description("The extension searches every file"),
+        );
+        let picked =
+            host::pick(&format!("Run Function - {}", p.name()), &items)?.ok_or(Error::Cancelled)?;
         let name = if picked == OTHER {
-            host::input("Function to run", None)?.ok_or(Error::Cancelled)?.trim().to_owned()
+            host::input("Function to run", None)?
+                .ok_or(Error::Cancelled)?
+                .trim()
+                .to_owned()
         } else {
             picked
         };
-        let valid = name
-            .chars()
-            .enumerate()
-            .all(|(i, c)| matches!(c, '_' | '$') || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
+        let valid = name.chars().enumerate().all(|(i, c)| {
+            matches!(c, '_' | '$') || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())
+        });
         if name.is_empty() || !valid {
             return Err("Enter a valid function name.".into());
         }
-        let hint = functions.iter().find(|(n, _)| *n == name).map_or("", |(_, f)| f.as_str());
+        let hint = functions
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or("", |(_, f)| f.as_str());
         let how = host::pick(
             &format!("Run {name}"),
             &[
-                PickItem::new("push", "Push local code first").description("Save, clasp push, reload the editor tab"),
-                PickItem::new("reload", "Reload the editor tab first").description("Picks up pushed code"),
+                PickItem::new("push", "Push local code first")
+                    .description("Save, clasp push, reload the editor tab"),
+                PickItem::new("reload", "Reload the editor tab first")
+                    .description("Picks up pushed code"),
                 PickItem::new("run", "Run right away"),
             ],
         )?
@@ -549,12 +681,18 @@ impl Main {
     }
 
     /// `how`: `push` local code first, only `reload` the editor tab, or just `run`.
-    fn run(&mut self, ctx: &Invocation, p: &ProjectItem, name: &str, hint: &str, how: &str) -> Result<(), Error> {
+    fn run(
+        &mut self,
+        ctx: &Invocation,
+        p: &ProjectItem,
+        name: &str,
+        hint: &str,
+        how: &str,
+    ) -> Result<(), Error> {
         if how == "push" {
             save_all()?;
         }
-        let extra =
-            json!({ "functionName": name, "fileHint": hint, "reload": how != "run", "pushFirst": how == "push" });
+        let extra = json!({ "functionName": name, "fileHint": hint, "reload": how != "run", "pushFirst": how == "push" });
         self.call_project(ctx, "run", p, extra, Then::Report("Run Error"))
     }
 
@@ -569,7 +707,10 @@ impl Main {
             if self.link.is_some() {
                 return Err("Connecting to ASPM. Try again in a moment.".into());
             }
-            if host::confirm("ASPM Not Running", "The ASPM desktop app isn't running. Open it now?")? {
+            if host::confirm(
+                "ASPM Not Running",
+                "The ASPM desktop app isn't running. Open it now?",
+            )? {
                 self.launch(ctx)?;
             }
         }
@@ -577,7 +718,11 @@ impl Main {
     }
 
     fn require(&self, feature: &str, what: &str) -> Result<(), Error> {
-        match self.state.as_ref().and_then(|s| compat::missing(s, feature, what)) {
+        match self
+            .state
+            .as_ref()
+            .and_then(|s| compat::missing(s, feature, what))
+        {
             Some(text) => Err(text.into()),
             None => Ok(()),
         }
@@ -601,9 +746,15 @@ impl Main {
     }
 
     /// The project holding `file`, and the file's path in it.
-    fn target_file(&mut self, ctx: &Invocation, file: &str) -> Result<(ProjectItem, String), Error> {
+    fn target_file(
+        &mut self,
+        ctx: &Invocation,
+        file: &str,
+    ) -> Result<(ProjectItem, String), Error> {
         let state = self.connected(ctx)?;
-        let p = state.containing(file).ok_or("This file isn't in a project of the ASPM list.")?;
+        let p = state
+            .containing(file)
+            .ok_or("This file isn't in a project of the ASPM list.")?;
         Ok((p.clone(), p.relative(file).unwrap_or_default()))
     }
 
@@ -614,7 +765,11 @@ impl Main {
         let out = {
             // Looking for a Store app can outlast a command's time limit
             let _task = host::begin_task("Opening ASPM", false);
-            host::run_command(&link::launch_command(exe.as_deref()), ctx.project().as_ref(), None)?
+            host::run_command(
+                &link::launch_command(exe.as_deref()),
+                ctx.project().as_ref(),
+                None,
+            )?
         };
         match out.status {
             Some(0) => {
@@ -637,7 +792,9 @@ impl Main {
     }
 
     fn choose_exe(&mut self) -> Result<bool, Error> {
-        let Some(path) = host::pick_file("Select aspm.exe", &FileDialog::default())? else { return Ok(false) };
+        let Some(path) = host::pick_file("Select aspm.exe", &FileDialog::default())? else {
+            return Ok(false);
+        };
         if !path.to_lowercase().ends_with(".exe") {
             return Err("Choose the ASPM executable (aspm.exe).".into());
         }
@@ -646,7 +803,13 @@ impl Main {
     }
 
     /// Sends `cmd` about the target project and reports only errors.
-    fn simple(&mut self, ctx: &Invocation, arg: Option<&str>, cmd: &str, title: &'static str) -> Result<(), Error> {
+    fn simple(
+        &mut self,
+        ctx: &Invocation,
+        arg: Option<&str>,
+        cmd: &str,
+        title: &'static str,
+    ) -> Result<(), Error> {
         let p = self.target(ctx, arg)?;
         self.call_project(ctx, cmd, &p, Value::Null, Then::Report(title))
     }
@@ -669,10 +832,17 @@ impl Main {
             }
             "run" => {
                 let p = self.target(ctx, arg)?;
-                self.call_project(ctx, "list_functions", &p, Value::Null, Then::PickFunction(p.clone()))
+                self.call_project(
+                    ctx,
+                    "list_functions",
+                    &p,
+                    Value::Null,
+                    Then::PickFunction(p.clone()),
+                )
             }
             "run-function" => {
-                let v: Value = serde_json::from_str(arg.unwrap_or_default()).map_err(|e| e.to_string())?;
+                let v: Value =
+                    serde_json::from_str(arg.unwrap_or_default()).map_err(|e| e.to_string())?;
                 let text = |key: &str| v[key].as_str().unwrap_or_default();
                 let (p, _) = self.target_file(ctx, text("path"))?;
                 self.run(ctx, &p, text("name"), text("hint"), "push")
@@ -689,7 +859,9 @@ impl Main {
             "restore" => self.simple(ctx, arg, "restore", "Restore Error"),
             "delete" => {
                 let name = self.target(ctx, arg)?.name();
-                let body = format!("Delete \"{name}\" from the ASPM list?\n\nThe project folder on disk is not touched.");
+                let body = format!(
+                    "Delete \"{name}\" from the ASPM list?\n\nThe project folder on disk is not touched."
+                );
                 if !host::confirm("Confirm Delete", &body)? {
                     return Err(Error::Cancelled);
                 }
@@ -713,13 +885,21 @@ impl Main {
             }
             "refresh" => {
                 self.connected(ctx)?;
-                self.call(ctx, json!({ "cmd": "refresh" }), Then::Report("Refresh Error"))
+                self.call(
+                    ctx,
+                    json!({ "cmd": "refresh" }),
+                    Then::Report("Refresh Error"),
+                )
             }
             "use-local" | "use-theirs" => {
                 let file = arg.ok_or("Open the conflicted file first.")?;
                 let (p, rel) = self.target_file(ctx, file)?;
-                let text = ctx.project().ok_or("Open a project window first.")?.read_file(file)?;
-                let (_, theirs) = script::conflict(&text).ok_or("This file has no conflict markers left.")?;
+                let text = ctx
+                    .project()
+                    .ok_or("Open a project window first.")?
+                    .read_file(file)?;
+                let (_, theirs) =
+                    script::conflict(&text).ok_or("This file has no conflict markers left.")?;
                 self.take_side(ctx, &p, &rel, (id == "use-theirs").then_some(theirs))
             }
             "file-diff" => {
@@ -753,14 +933,23 @@ impl Plugin for Main {
         Ok(())
     }
 
-    fn run_command(&mut self, id: &str, ctx: &Invocation, arg: Option<&str>) -> Result<Option<String>, Error> {
+    fn run_command(
+        &mut self,
+        id: &str,
+        ctx: &Invocation,
+        arg: Option<&str>,
+    ) -> Result<Option<String>, Error> {
         self.command(id, ctx, arg).map(|()| None)
     }
 
     fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
         for event in events {
             match event {
-                Event::WebSocketReady(r) if self.link.as_ref().is_some_and(|l| l.id() == r.connection) => self.receive(),
+                Event::WebSocketReady(r)
+                    if self.link.as_ref().is_some_and(|l| l.id() == r.connection) =>
+                {
+                    self.receive()
+                }
                 Event::Timer(id) if id == RECONNECT => self.connect(),
                 Event::Timer(id) => self.poll_call(id, ctx),
                 Event::FileSaved(path) => self.saved(path),

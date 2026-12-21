@@ -15,7 +15,9 @@ pub fn global_functions(text: &str) -> Vec<(usize, &str)> {
                 if tokens.get(next).is_some_and(|t| t.text == "*") {
                     next += 1;
                 }
-                let Some(name) = tokens.get(next).filter(|t| t.word) else { continue };
+                let Some(name) = tokens.get(next).filter(|t| t.word) else {
+                    continue;
+                };
                 if !name.text.ends_with('_') && has_body(text, &tokens[next + 1..]) {
                     out.push((name.start, name.text));
                 }
@@ -39,19 +41,25 @@ fn starts_statement(text: &str, tokens: &[Token], mut i: usize) -> bool {
     if i > 0 && tokens[i - 1].text == "async" {
         i -= 1;
     }
-    let Some(prev) = i.checked_sub(1).map(|p| &tokens[p]) else { return true };
+    let Some(prev) = i.checked_sub(1).map(|p| &tokens[p]) else {
+        return true;
+    };
     // A return type, as in `(): void`, ends the declaration before
     let typed = i >= 2 && tokens[i - 2].text == ":";
     match prev.text {
         ";" | "}" | "export" | "default" => true,
         ")" | "]" => text[prev.start..tokens[i].start].contains('\n'),
-        "return" | "typeof" | "void" | "new" | "delete" | "in" | "of" | "instanceof" | "await" | "yield" | "declare"
+        "return" | "typeof" | "void" | "new" | "delete" | "in" | "of" | "instanceof" | "await"
+        | "yield" | "declare"
             if !typed =>
         {
             false
         }
         // A value that ends its line; after an operator the expression goes on.
-        t => (prev.word || t.starts_with(['"', '\'', '`', '/'])) && text[prev.start + t.len()..tokens[i].start].contains('\n'),
+        t => {
+            (prev.word || t.starts_with(['"', '\'', '`', '/']))
+                && text[prev.start + t.len()..tokens[i].start].contains('\n')
+        }
     }
 }
 
@@ -64,7 +72,11 @@ fn has_body(text: &str, rest: &[Token]) -> bool {
         match t.text {
             "{" if depth == 0 => return parameters,
             ";" if depth == 0 => return false,
-            "function" | "export" if depth == 0 && parameters && text[end..t.start].contains('\n') => return false,
+            "function" | "export"
+                if depth == 0 && parameters && text[end..t.start].contains('\n') =>
+            {
+                return false;
+            }
             "(" | "[" | "{" => depth += 1,
             ")" | "]" | "}" => {
                 depth -= 1;
@@ -90,7 +102,10 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
             i += 1;
             continue;
         } else if b[i..].starts_with(b"//") || (start == 0 && b.starts_with(b"#!")) {
-            i += b[i..].iter().position(|&c| c == b'\n').unwrap_or(b.len() - i);
+            i += b[i..]
+                .iter()
+                .position(|&c| c == b'\n')
+                .unwrap_or(b.len() - i);
             continue;
         } else if b[i..].starts_with(b"/*") {
             i = text[i + 2..].find("*/").map_or(b.len(), |n| i + 2 + n + 2);
@@ -108,7 +123,11 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
         } else {
             i += 1;
         }
-        out.push(Token { start, text: &text[start..i], word });
+        out.push(Token {
+            start,
+            text: &text[start..i],
+            word,
+        });
     }
     out
 }
@@ -175,7 +194,8 @@ fn substitution(b: &[u8], mut i: usize) -> usize {
 fn regex_allowed(prev: Option<&Token>) -> bool {
     let Some(prev) = prev else { return true };
     match prev.text {
-        "return" | "typeof" | "case" | "in" | "of" | "delete" | "void" | "throw" | "new" | "else" | "do" => true,
+        "return" | "typeof" | "case" | "in" | "of" | "delete" | "void" | "throw" | "new"
+        | "else" | "do" => true,
         ")" | "]" | "}" => false,
         t => !prev.word && !t.starts_with(['"', '\'', '`']) && !(t.len() > 1 && t.starts_with('/')),
     }
@@ -212,5 +232,12 @@ pub fn conflict(text: &str) -> Option<(u32, &'static str)> {
     let (_, line) = lines.find(|(l, _)| l.starts_with("<<<<<<< "))?;
     lines.find(|(l, _)| l.starts_with("======="))?;
     let (end, _) = lines.find(|(l, _)| l.starts_with(">>>>>>> "))?;
-    Some((line, if end.starts_with(">>>>>>> STASH") { "Stash" } else { "Google" }))
+    Some((
+        line,
+        if end.starts_with(">>>>>>> STASH") {
+            "Stash"
+        } else {
+            "Google"
+        },
+    ))
 }

@@ -40,7 +40,13 @@ impl ProjectItem {
         let inside = !root.is_empty() && normalize(path).starts_with(&format!("{root}/"));
         // Lowercasing may change byte lengths, so count path segments instead of slicing bytes.
         let skip = root.split('/').count();
-        inside.then(|| slashes(path).split('/').skip(skip).collect::<Vec<_>>().join("/"))
+        inside.then(|| {
+            slashes(path)
+                .split('/')
+                .skip(skip)
+                .collect::<Vec<_>>()
+                .join("/")
+        })
     }
 }
 
@@ -124,7 +130,10 @@ impl State {
 
     /// The project whose folder holds `file`: the deepest one.
     pub fn containing(&self, file: &str) -> Option<&ProjectItem> {
-        self.projects.iter().filter(|p| p.relative(file).is_some()).max_by_key(|p| normalize(&p.path).len())
+        self.projects
+            .iter()
+            .filter(|p| p.relative(file).is_some())
+            .max_by_key(|p| normalize(&p.path).len())
     }
 
     pub fn is_busy(&self, p: &ProjectItem) -> bool {
@@ -187,7 +196,11 @@ pub struct MergeInfo {
 
 impl MergeInfo {
     pub fn theirs(&self) -> &'static str {
-        if self.theirs_label == "STASH" { "Stash" } else { "Google" }
+        if self.theirs_label == "STASH" {
+            "Stash"
+        } else {
+            "Google"
+        }
     }
 }
 
@@ -243,7 +256,10 @@ pub struct ScriptMatch {
 }
 
 pub fn slashes(path: &str) -> String {
-    path.trim().replace('\\', "/").trim_end_matches('/').to_owned()
+    path.trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_owned()
 }
 
 /// Paths compare without case, separator or trailing separator, as ASPM compares them.

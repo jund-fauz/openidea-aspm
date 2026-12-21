@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Controls the ASPM Windows desktop app (Apps Script Project Manager) from OpenIDEA: pull, push, diff, merge, stash and run Google Apps Script projects."
 authors = ["Internal Tools"]
 categories = ["tools"]
+icon = "icon.svg"
 change-notes = "0.1.0: first version, ported from the WebStorm plugin ASPM 1.12.1."
 engines.openidea = "^1.25"
 wasm = "dist/plugin.wasm"

@@ -49,10 +49,18 @@ pub fn is_older(version: Option<&str>, min: &str) -> bool {
     let parts = |v: &str| -> Vec<u64> {
         let v = v.trim().trim_start_matches(['v', 'V']);
         v.split('.')
-            .map(|p| p.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0))
+            .map(|p| {
+                p.chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+                    .parse()
+                    .unwrap_or(0)
+            })
             .collect()
     };
-    let Some(version) = version.filter(|v| !v.trim().is_empty()) else { return true };
+    let Some(version) = version.filter(|v| !v.trim().is_empty()) else {
+        return true;
+    };
     let (mut a, mut b) = (parts(version), parts(min));
     let len = a.len().max(b.len());
     a.resize(len, 0);
@@ -69,9 +77,13 @@ pub fn missing(state: &State, feature: &str, what: &str) -> Option<String> {
     if has(state, feature) {
         return None;
     }
-    let running = app_text(state).map(|v| format!(" (running {v})")).unwrap_or_default();
+    let running = app_text(state)
+        .map(|v| format!(" (running {v})"))
+        .unwrap_or_default();
     let min = since_text(state, feature);
-    Some(format!("{what} needs ASPM desktop app {min} or newer{running}. Update ASPM from the Microsoft Store."))
+    Some(format!(
+        "{what} needs ASPM desktop app {min} or newer{running}. Update ASPM from the Microsoft Store."
+    ))
 }
 
 pub fn app_warning(state: &State) -> Option<String> {

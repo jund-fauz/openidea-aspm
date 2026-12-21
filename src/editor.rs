@@ -12,7 +12,8 @@ use openidea_plugin::{Position, Range, host, text};
 fn script_file(path: &str) -> Option<String> {
     let path = slashes(path);
     let lower = path.to_lowercase();
-    let source = [".js", ".gs", ".ts"].iter().any(|e| lower.ends_with(e)) && !lower.ends_with(".d.ts");
+    let source =
+        [".js", ".gs", ".ts"].iter().any(|e| lower.ends_with(e)) && !lower.ends_with(".d.ts");
     if !source || lower.contains("/node_modules/") {
         return None;
     }
@@ -22,7 +23,11 @@ fn script_file(path: &str) -> Option<String> {
     let mut dir = rel;
     loop {
         dir = dir.rfind('/').map_or("", |i| &dir[..i]);
-        let config = if dir.is_empty() { ".clasp.json".to_owned() } else { format!("{dir}/.clasp.json") };
+        let config = if dir.is_empty() {
+            ".clasp.json".to_owned()
+        } else {
+            format!("{dir}/.clasp.json")
+        };
         if project.exists(&config).unwrap_or(false) {
             let inside = rel[dir.len()..].trim_start_matches('/');
             return Some(inside[..inside.rfind('.')?].to_owned());
@@ -39,7 +44,9 @@ impl LanguageFeatures for Main {
         if functions.is_empty() {
             return Vec::new();
         }
-        let Some(hint) = script_file(&doc.path) else { return Vec::new() };
+        let Some(hint) = script_file(&doc.path) else {
+            return Vec::new();
+        };
         functions
             .into_iter()
             .map(|(at, name)| GutterAction {
@@ -47,14 +54,23 @@ impl LanguageFeatures for Main {
                 icon: Some("gutter-run".into()),
                 tooltip: format!("Push & Run '{name}' in Apps Script"),
                 command: "run-function".into(),
-                argument: Some(serde_json::json!({ "path": doc.path, "name": name, "hint": hint }).to_string()),
+                argument: Some(
+                    serde_json::json!({ "path": doc.path, "name": name, "hint": hint }).to_string(),
+                ),
             })
             .collect()
     }
 
     fn code_lenses(&mut self, doc: &Document) -> Vec<CodeLens> {
-        let Some((line, theirs)) = conflict(&doc.text) else { return Vec::new() };
-        if self.state.as_ref().and_then(|s| s.containing(&doc.path)).is_none() {
+        let Some((line, theirs)) = conflict(&doc.text) else {
+            return Vec::new();
+        };
+        if self
+            .state
+            .as_ref()
+            .and_then(|s| s.containing(&doc.path))
+            .is_none()
+        {
             return Vec::new();
         }
         let at = Position::new(line, 0);
