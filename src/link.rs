@@ -14,6 +14,9 @@ pub const URL: &str = "ws://127.0.0.1:47821";
 /// How often a command's answer is looked for.
 pub const POLL_MS: u32 = 250;
 
+/// [`launch_command`]'s exit code when ASPM is nowhere to be found.
+pub const NOT_FOUND: i32 = 3;
+
 const CHUNK: u32 = 1 << 20;
 
 /// ASPM accepts exactly this identity (and no `Origin`), and compares the version with the oldest
@@ -62,7 +65,7 @@ fn powershell(script: &str) -> Command {
 }
 
 /// Starts ASPM: the chosen executable, then the Microsoft Store app, then the usual places and
-/// `PATH`. Exit code 3: none found.
+/// `PATH`. See [`NOT_FOUND`].
 ///
 /// The host ends everything a program started once that program ends, so the app is handed to
 /// Explorer, which starts it as its own child.
