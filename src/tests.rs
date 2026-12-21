@@ -1,1 +1,583 @@
+//! The plugin against the SDK's mock IDE, with messages shaped like those of ASPM's `app.rs`.
+//! Answers are handed to the plugin directly; `tests_link` covers how they travel.
 
+use crate::model::{ProjectItem, State, age, name_from_path};
+use crate::script::{conflict, global_functions};
+use crate::{Main, compat};
+use openidea_plugin::language_features::LanguageFeatures;
+use openidea_plugin::mock::MockHost;
+use openidea_plugin::providers::Document;
+use openidea_plugin::views::{Body, FieldValue, View, ViewEvent, Views};
+use openidea_plugin::{Error, Event, Plugin, WebSocketReady};
+use serde_json::{Value, json};
+
+const CAPS: [&str; 6] =
+    ["project.read", "editor.read", "events", "storage", "net:127.0.0.1", "process:powershell"];
+
+const COMMANDS: [&str; 5] = ["answer-push", "answer-sync", "prompt-url", "get-aspm", "push"];
+
+struct Ide {
+    /// Before the host: dropping its socket needs one.
+    main: Main,
+    host: MockHost,
+    socket: u64,
+}
+
+fn state() -> Value {
+    json!({
+        "type": "state",
+        "projects": [
+            { "id": "S1", "path": "D:\\work\\my-app", "version": "latest", "archived": false, "archived_at": null,
+              "pinned": false, "last_touched": 1 },
+            { "id": "S2", "path": "D:\\work\\pinned_one", "version": "7", "archived": false, "archived_at": null,
+              "pinned": true, "last_touched": null },
+            { "id": "S3", "path": "D:\\work\\old", "version": "latest", "archived": true, "archived_at": 1,
+              "pinned": false, "last_touched": null },
+        ],
+        "settings": { "preserved": [".git"], "auto_archive_enabled": true, "auto_archive_days": 14,
+            "auto_delete_archived_enabled": false, "auto_delete_archived_days": 30, "project_dir": "D:\\work" },
+        "cloning": [], "running": [], "stopping": [], "chromeCount": 1, "bridgeStatus": "Chrome connected",
+        "defaultDir": "D:\\work", "defaultPreserved": [".git", ".idea"], "defaultAutoArchiveDays": 14,
+        "defaultArchiveDeleteDays": 30, "appVersion": "2.9.1", "appPublicVersion": null,
+        "features": ["pull", "diff", "sync_prompt", "stop", "claspignore", "compat", "merge_tool"],
+        "minPluginVersion": "1.9.0", "minPluginPublicVersion": "1.6.0",
+    })
+}
+
+impl Ide {
+    fn offline() -> Self {
+        let host = MockHost::install().with_capabilities(&CAPS);
+        host.set_project_root(Some("D:/work/my-app"));
+        host.set_declared_commands(&COMMANDS);
+        Self { host, main: Main::default(), socket: 0 }
+    }
+
+    fn connected() -> Self {
+        let mut ide = Self::offline();
+        ide.main.connect();
+        ide.socket = ide.host.websockets()[0].id;
+        ide.receive(state());
+        ide
+    }
+
+    fn receive(&mut self, message: Value) {
+        self.host.push_websocket_message(self.socket, message.to_string().as_bytes()).unwrap();
+        self.ready();
+    }
+
+    fn ready(&mut self) {
+        let event = Event::WebSocketReady(WebSocketReady { plugin_id: "internal-tools.aspm".into(), connection: self.socket });
+        self.main.handle_events(&[event], &self.host.invocation());
+    }
+
+    fn run(&mut self, id: &str, arg: Option<&str>) -> Result<(), Error> {
+        self.main.run_command(id, &self.host.invocation(), arg).map(|text| assert_eq!(text, None))
+    }
+
+    fn view(&mut self, view: &str) -> View {
+        self.main.render(view, None, &self.host.invocation()).unwrap()
+    }
+
+    fn event(&mut self, view: &str, event: ViewEvent) -> Result<(), Error> {
+        self.main.handle(view, event, &self.host.invocation())
+    }
+
+    fn click(&mut self, view: &str, button: &str) -> Result<(), Error> {
+        let shown = self.view(view).toolbar.into_iter().find(|b| b.id == button);
+        assert!(shown.is_some_and(|b| b.enabled), "{button} can't be clicked in {view}");
+        self.event(view, ViewEvent::Button(button.into()))
+    }
+
+    fn edit(&mut self, field: &str, value: &str) {
+        self.event("form", ViewEvent::Field(field.into(), value.into())).unwrap();
+    }
+
+    /// The one command on its way, without its `reqId`.
+    fn sent(&self) -> Value {
+        assert_eq!(self.main.calls.len(), 1);
+        let mut message = self.main.calls[0].message.clone();
+        assert_eq!(message.as_object_mut().unwrap().remove("reqId"), Some(json!(self.main.calls[0].id)));
+        assert!(self.host.timers().contains_key(&self.main.calls[0].id), "nothing looks for the answer");
+        message
+    }
+
+    /// Answers the one command on its way.
+    fn reply(&mut self, answer: Result<Value, &str>) {
+        assert_eq!(self.main.calls.len(), 1);
+        let then = self.main.calls.remove(0).then;
+        self.main.answered(then, answer.map_err(Into::into), &self.host.invocation());
+    }
+
+    fn ok(&mut self) {
+        self.reply(Ok(json!({ "type": "cmd_result", "ok": true, "error": null })));
+    }
+
+    fn rows(&mut self, view: &str) -> Vec<String> {
+        let Body::Tree(rows) = self.view(view).body else { panic!("no tree in {view}") };
+        rows.into_iter().map(|r| r.key).collect()
+    }
+
+    fn fields(&mut self) -> Vec<(String, FieldValue)> {
+        let Body::Form(fields) = self.view("form").body else { panic!("no form") };
+        fields.into_iter().map(|f| (f.key, f.value)).collect()
+    }
+
+    fn enabled(&mut self, view: &str) -> Vec<String> {
+        self.view(view).toolbar.into_iter().filter(|b| b.enabled).map(|b| b.id).collect()
+    }
+
+    fn errors(&self) -> Vec<String> {
+        self.host.message_calls().into_iter().map(|m| format!("{m:?}")).collect()
+    }
+}
+
+fn text(e: Result<(), Error>) -> String {
+    e.unwrap_err().to_string()
+}
+
+const MINE: &str = "project:D:\\work\\my-app";
+
+// ---- Model, versions, scripts ----
+
+#[test]
+fn names_paths_and_ages_match_aspm() {
+    assert_eq!(name_from_path("D:\\work\\my-app_v2x\\"), "My App V2X");
+    assert_eq!(age(0, 86_399), "<1d ago");
+    assert_eq!(age(0, 86_400 * 3), "3d ago");
+    let p = ProjectItem { path: "D:\\Work\\App".into(), version: "3".into(), ..Default::default() };
+    assert_eq!(p.name(), "App (v3)");
+    assert_eq!(p.relative("d:/work/app/src/Main.js").as_deref(), Some("src/Main.js"));
+    assert_eq!(p.relative("D:/work/app2/Main.js"), None);
+    let nested = ProjectItem { path: "D:\\Work\\App\\sub".into(), ..Default::default() };
+    let s = State { projects: vec![p, nested.clone()], ..Default::default() };
+    assert_eq!(s.containing("D:/work/app/sub/a.js"), Some(&nested));
+}
+
+#[test]
+fn versions_compare_like_the_webstorm_plugin() {
+    assert!(compat::is_older(None, "2.8.0"));
+    assert!(compat::is_older(Some("2.8"), "2.8.1"));
+    assert!(!compat::is_older(Some("v2.10.0"), "2.9.0"));
+    let mut s: State = serde_json::from_value(state()).unwrap();
+    assert_eq!(compat::app_warning(&s), None);
+    assert_eq!(compat::plugin_warning(&s), None);
+    s.min_plugin_version = Some("1.13.0".into());
+    assert!(compat::plugin_warning(&s).is_some());
+    // An app from before the handshake
+    let old = State::default();
+    assert!(compat::app_warning(&old).unwrap().contains("(2.5.0)"));
+    assert_eq!(
+        compat::missing(&old, compat::DIFF, "Diff").unwrap(),
+        "Diff needs ASPM desktop app 2.5.0 or newer. Update ASPM from the Microsoft Store."
+    );
+}
+
+#[test]
+fn only_runnable_global_functions_are_found() {
+    let source = r#"
+// function comment() {}
+/* function block() {} */
+const text = "function string() {}", re = /function regex\(\) {/;
+const tpl = `function template() { ${ { a: "}" }.a } }`;
+function onOpen(e) { function inner() {} }
+async function load() {}
+function* walk() {}
+function private_() {}
+const expr = function named() {};
+class A { function() {} }
+if (x) { function nested() {} }
+let ratio = a / b; function afterDivision() {}
+let last = 1
+function noSemicolon({ a, b } = {}) {}
+export function exported(): void {}
+declare function declared(): void;
+function overload(a: string): void
+function overload(a: any) {}
+"#;
+    let names: Vec<&str> = global_functions(source).into_iter().map(|(_, name)| name).collect();
+    assert_eq!(names, ["onOpen", "load", "walk", "afterDivision", "noSemicolon", "exported", "overload"]);
+    // Unfinished code while typing
+    for broken in ["function", "function f(", "function f() {", "`${", "'", "/", "/*", "function é() {}"] {
+        global_functions(broken);
+    }
+}
+
+#[test]
+fn conflict_markers_need_their_order() {
+    let text = "a\r\n<<<<<<< LOCAL\r\nb\r\n=======\r\nc\r\n>>>>>>> STASH\r\n";
+    assert_eq!(conflict(text), Some((1, "Stash")));
+    assert_eq!(conflict(&text.replace("STASH", "REMOTE")), Some((1, "Google")));
+    assert_eq!(conflict("=======\n<<<<<<< a\n>>>>>>> b\n"), None);
+}
+
+// ---- Connection ----
+
+#[test]
+fn it_introduces_itself_the_way_aspm_accepts() {
+    let ide = Ide::connected();
+    let socket = &ide.host.websockets()[0];
+    assert_eq!(socket.request.url, "wss://127.0.0.1:47821");
+    let headers: Vec<_> = socket.request.headers.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    assert_eq!(headers, [("X-ASPM-Client", "webstorm"), ("X-ASPM-Client-Version", "1.12.1")]);
+}
+
+#[test]
+fn a_lost_connection_is_shown_and_tried_again() {
+    let mut ide = Ide::connected();
+    ide.host.close_websocket(ide.socket).unwrap();
+    ide.ready();
+    assert_eq!(ide.view("projects").status.as_deref(), Some("ASPM: Not running"));
+    let event = ide.host.fire_timer("reconnect").expect("no retry");
+    ide.main.handle_events(&[event], &ide.host.invocation());
+    ide.socket = ide.host.websockets().last().unwrap().id;
+    ide.receive(state());
+    assert_eq!(ide.view("projects").status.as_deref(), Some("ASPM: Connected • Chrome connected • My App"));
+}
+
+#[test]
+fn the_log_goes_to_its_output_tab() {
+    let mut ide = Ide::connected();
+    ide.receive(json!({ "type": "log", "line": "stale" }));
+    ide.receive(json!({ "type": "log_snapshot", "text": "one\n" }));
+    ide.receive(json!({ "type": "log", "line": "two" }));
+    assert_eq!(ide.host.output()["ASPM"], "one\ntwo\n");
+}
+
+#[test]
+fn an_old_app_is_reported_once() {
+    let mut ide = Ide::connected();
+    let mut old = state();
+    old["appVersion"] = json!("2.7.0");
+    ide.receive(old.clone());
+    ide.receive(old);
+    assert_eq!(ide.host.notifications_with_actions().len(), 1);
+    assert_eq!(ide.rows("projects")[0], "update");
+}
+
+// ---- Projects ----
+
+#[test]
+fn projects_are_grouped_with_the_current_one_on_top() {
+    let mut ide = Ide::connected();
+    assert_eq!(
+        ide.rows("projects"),
+        ["group:current", MINE, "group:pinned", "pinned:D:\\work\\pinned_one", "group:archived", "archived:D:\\work\\old"]
+    );
+}
+
+#[test]
+fn commands_act_on_the_current_or_the_given_project() {
+    let mut ide = Ide::connected();
+    ide.run("push", None).unwrap();
+    assert_eq!(ide.sent(), json!({ "cmd": "push", "id": "S1", "path": "D:\\work\\my-app" }));
+    ide.ok();
+    assert_eq!(ide.errors().len(), 0);
+    ide.run("toggle-pin", Some("pinned:D:\\work\\pinned_one")).unwrap();
+    assert_eq!(ide.sent(), json!({ "cmd": "toggle_pin", "id": "S2", "path": "D:\\work\\pinned_one" }));
+    ide.reply(Err("Nope."));
+    assert!(ide.errors()[0].contains("Pin Error") && ide.errors()[0].contains("Nope."));
+    assert!(text(ide.run("archive", Some("pinned:D:\\work\\pinned_one"))).contains("can't be archived"));
+}
+
+#[test]
+fn the_toolbar_acts_on_the_selected_project() {
+    let mut ide = Ide::connected();
+    ide.event("projects", ViewEvent::Select("pinned:D:\\work\\pinned_one".into())).unwrap();
+    ide.click("projects", "push").unwrap();
+    assert_eq!(ide.sent()["id"], "S2");
+    ide.ok();
+    ide.event("projects", ViewEvent::Select("archived:D:\\work\\old".into())).unwrap();
+    assert_eq!(ide.enabled("projects"), ["add", "refresh", "log", "settings"]);
+}
+
+#[test]
+fn deleting_asks_first() {
+    let mut ide = Ide::connected();
+    ide.host.answer_next_prompt(None);
+    assert_eq!(ide.run("delete", None), Err(Error::Cancelled));
+    assert!(ide.main.calls.is_empty());
+    ide.host.answer_next_prompt(Some(&["true"]));
+    ide.run("delete", None).unwrap();
+    assert_eq!(ide.sent()["cmd"], "delete");
+}
+
+#[test]
+fn an_unknown_folder_and_a_missing_app_are_explained() {
+    let mut ide = Ide::connected();
+    ide.host.set_project_root(Some("D:/elsewhere"));
+    assert!(text(ide.run("push", None)).contains("Project Not Found in ASPM"));
+
+    let mut ide = Ide::offline();
+    ide.main.connect();
+    assert!(text(ide.run("push", None)).contains("Connecting to ASPM"));
+}
+
+#[test]
+fn unsaved_files_stop_a_push_unless_the_ide_may_save_them() {
+    let mut ide = Ide::connected();
+    ide.host.open_editor("D:/work/my-app/a.js", "javascript", "a", &[]);
+    ide.host.type_in_editor("b");
+    assert!(text(ide.run("push", None)).contains("Save your files first"));
+    assert!(ide.main.calls.is_empty());
+}
+
+#[test]
+fn pull_falls_back_to_its_old_name() {
+    let mut ide = Ide::connected();
+    ide.run("pull", None).unwrap();
+    assert_eq!(ide.sent()["cmd"], "pull");
+    ide.reply(Ok(json!({ "type": "cmd_result", "ok": false, "error": "Unknown command." })));
+    assert_eq!(ide.sent()["cmd"], "clone");
+}
+
+// ---- Questions ----
+
+#[test]
+fn a_push_question_is_answered_from_its_notification() {
+    let mut ide = Ide::connected();
+    let prompt = json!({ "type": "push_prompt", "name": "My App", "kind": "enable_api", "title": "Enable API",
+        "question": "Turn it on?", "url": "https://script.google.com/home/usersettings" });
+    ide.receive(prompt.clone());
+    ide.receive(prompt);
+    let shown = ide.host.project_notifications();
+    assert_eq!(shown.len(), 1, "a repeated question is shown once");
+    assert_eq!(shown[0].0, "D:/work/my-app");
+    let buttons: Vec<_> = shown[0].1.actions.iter().map(|a| a.label.as_str()).collect();
+    assert_eq!(buttons, ["Open Page", "Retry Push", "Cancel"]);
+    let yes = shown[0].1.actions[1].clone();
+    assert_eq!(ide.rows("projects")[0], "question:push");
+
+    ide.run(&yes.command, yes.argument.as_deref()).unwrap();
+    assert_eq!(ide.sent(), json!({ "cmd": "push_prompt_answer", "answer": true }));
+    // Its buttons are still on screen
+    assert!(text(ide.run(&yes.command, yes.argument.as_deref())).contains("no longer waits"));
+}
+
+#[test]
+fn an_old_button_does_not_answer_a_newer_question() {
+    let mut ide = Ide::connected();
+    let mut prompt = json!({ "type": "sync_prompt", "kind": "local_changes", "name": "My App", "title": "Local Changes",
+        "question": "Keep them?", "primary": "Stash & Pull", "secondary": "Overwrite", "files": ["a.js"] });
+    ide.receive(prompt.clone());
+    let old = ide.host.project_notifications()[0].1.actions[1].clone();
+    ide.receive(json!({ "type": "sync_prompt_cleared" }));
+    prompt["question"] = json!("Another one?");
+    ide.receive(prompt);
+    assert!(text(ide.run(&old.command, old.argument.as_deref())).contains("no longer waits"));
+
+    ide.host.answer_next_prompt(Some(&["secondary"]));
+    ide.event("projects", ViewEvent::Activate("question:sync".into())).unwrap();
+    assert_eq!(ide.sent(), json!({ "cmd": "sync_prompt_answer", "answer": "secondary" }));
+}
+
+// ---- Run ----
+
+#[test]
+fn running_picks_a_function_and_how() {
+    let mut ide = Ide::connected();
+    ide.run("run", None).unwrap();
+    assert_eq!(ide.sent()["cmd"], "list_functions");
+    ide.host.answer_next_prompt(Some(&["main"]));
+    ide.host.answer_next_prompt(Some(&["reload"]));
+    ide.reply(Ok(json!({ "type": "functions", "functions": [["main", "src/Code"], ["other", "B"]] })));
+    assert_eq!(
+        ide.sent(),
+        json!({ "cmd": "run", "id": "S1", "path": "D:\\work\\my-app", "functionName": "main",
+            "fileHint": "src/Code", "reload": true, "pushFirst": false })
+    );
+}
+
+#[test]
+fn the_gutter_pushes_and_runs() {
+    let mut ide = Ide::connected();
+    let doc = |path: &str| Document {
+        path: path.into(),
+        language: "javascript".into(),
+        version: 1,
+        text: "\nfunction main() {}\n".into(),
+    };
+    assert!(ide.main.gutter_actions(&doc("D:/work/my-app/src/Code.js")).is_empty(), "no .clasp.json");
+    ide.host.add_file(".clasp.json", "{}");
+    assert!(ide.main.gutter_actions(&doc("D:/work/my-app/node_modules/x/a.js")).is_empty());
+    assert!(ide.main.gutter_actions(&doc("D:/work/my-app/types.d.ts")).is_empty());
+    let actions = ide.main.gutter_actions(&doc("D:/work/my-app/src/Code.js"));
+    assert_eq!(actions.len(), 1);
+    assert_eq!((actions[0].line, actions[0].tooltip.as_str()), (1, "Push & Run 'main' in Apps Script"));
+    ide.run(&actions[0].command, actions[0].argument.as_deref()).unwrap();
+    assert_eq!(
+        ide.sent(),
+        json!({ "cmd": "run", "id": "S1", "path": "D:\\work\\my-app", "functionName": "main",
+            "fileHint": "src/Code", "reload": true, "pushFirst": true })
+    );
+}
+
+// ---- Diff ----
+
+fn diff() -> Value {
+    json!({ "type": "diff", "hasBase": true, "stashCount": 1, "stashLabel": "yesterday",
+        "merge": null, "files": [
+            { "path": "a.js", "summary": "modified", "local": "modified", "remote": null,
+              "localText": "mine", "remoteText": "theirs", "baseText": "theirs" },
+            { "path": "new.js", "summary": "only local", "local": "added", "remote": null,
+              "localText": "new", "remoteText": null, "baseText": null } ] })
+}
+
+#[test]
+fn a_comparison_offers_what_aspm_can_do_and_opens_files() {
+    let mut ide = Ide::connected();
+    ide.run("diff", None).unwrap();
+    assert_eq!(ide.sent(), json!({ "cmd": "diff", "id": "S1", "path": "D:\\work\\my-app" }));
+    assert_eq!(ide.host.revealed_views(), ["diff"]);
+    ide.reply(Ok(diff()));
+    assert_eq!(ide.enabled("diff"), ["refresh", "pull", "push", "stash", "stash_pop", "stash_drop", "discard", "close"]);
+    ide.event("diff", ViewEvent::Activate("file:new.js".into())).unwrap();
+    let (opened, name) = ide.host.opened_diffs().remove(0);
+    assert_eq!((opened.left, opened.right.as_deref(), name.as_deref()), (None, Some("new"), Some("new.js")));
+
+    ide.host.answer_next_prompt(None);
+    assert_eq!(ide.click("diff", "discard"), Err(Error::Cancelled));
+    ide.click("diff", "stash").unwrap();
+    assert_eq!(ide.sent()["cmd"], "stash");
+    assert_eq!(ide.enabled("diff"), ["close"]);
+    ide.ok();
+    assert_eq!(ide.sent()["cmd"], "diff", "compares again");
+    // ASPM's own notice asks for the same: only one stays
+    ide.receive(json!({ "type": "sync_changed", "path": "d:/work/my-app" }));
+    assert_eq!(ide.sent()["cmd"], "diff");
+    ide.reply(Ok(json!({ "type": "diff", "error": "clasp isn't logged in" })));
+    assert!(ide.view("diff").status.unwrap().contains("clasp isn't logged in"));
+}
+
+#[test]
+fn a_conflict_is_resolved_from_the_view_or_the_editor() {
+    let mut ide = Ide::connected();
+    ide.run("diff", None).unwrap();
+    let mut merging = diff();
+    merging["merge"] =
+        json!({ "theirsLabel": "REMOTE", "files": [{ "path": "a.js", "base": "b", "local": "l", "theirs": "t" }] });
+    ide.reply(Ok(merging));
+    assert!(ide.enabled("diff").contains(&"abort_merge".to_owned()));
+    ide.host.answer_next_prompt(Some(&["their-change"]));
+    ide.event("diff", ViewEvent::Activate("conflict:a.js".into())).unwrap();
+    let opened = ide.host.opened_diffs().remove(0).0;
+    assert_eq!((opened.left.as_deref(), opened.right.as_deref()), (Some("b"), Some("t")));
+
+    // Saving the conflicted file, and only that one, compares again
+    ide.main.handle_events(&[Event::FileSaved("D:/work/my-app/other.js".into())], &ide.host.invocation());
+    assert!(ide.main.calls.is_empty());
+    ide.main.handle_events(&[Event::FileSaved("D:/work/my-app/a.js".into())], &ide.host.invocation());
+    assert_eq!(ide.sent()["cmd"], "diff");
+    ide.main.calls.clear();
+
+    let text = "<<<<<<< LOCAL\nl\n=======\nt\n>>>>>>> REMOTE\n";
+    ide.host.add_file("a.js", text);
+    let doc =
+        Document { path: "D:/work/my-app/a.js".into(), language: "javascript".into(), version: 1, text: text.into() };
+    let lenses = ide.main.code_lenses(&doc);
+    let titles: Vec<_> = lenses.iter().map(|l| l.title.as_str()).collect();
+    assert_eq!(titles, ["ASPM merge conflict: Diff...", "Use Local", "Use Google"]);
+    ide.host.answer_next_prompt(Some(&["true"]));
+    ide.run(&lenses[2].command, lenses[2].argument.as_deref()).unwrap();
+    assert_eq!(ide.sent(), json!({ "cmd": "use_remote", "id": "S1", "path": "D:\\work\\my-app", "file": "a.js" }));
+}
+
+// ---- Forms ----
+
+#[test]
+fn settings_are_checked_and_saved() {
+    let mut ide = Ide::connected();
+    ide.run("settings", None).unwrap();
+    ide.edit("preserved", ".git\n\n  notes \n");
+    ide.edit("archive_days", "0");
+    assert!(text(ide.click("form", "save")).contains("Auto-archive duration must be a whole number"));
+    ide.edit("archive_days", "21");
+    // Unused while its box is off
+    ide.edit("delete_days", "x");
+    ide.click("form", "save").unwrap();
+    assert_eq!(
+        ide.sent(),
+        json!({ "cmd": "save_settings", "settings": { "preserved": [".git", "notes"], "auto_archive_enabled": true,
+            "auto_archive_days": 21, "auto_delete_archived_enabled": false, "auto_delete_archived_days": 30 } })
+    );
+    ide.reply(Err("Refused."));
+    assert!(ide.errors()[0].contains("Refused."));
+    ide.click("form", "reset").unwrap();
+    assert_eq!(ide.fields()[0].1, FieldValue::Multiline(".git\n.idea".into()), "still open");
+    ide.click("form", "save").unwrap();
+    ide.ok();
+    assert!(matches!(ide.view("form").body, Body::Message(_)), "closed");
+}
+
+#[test]
+fn claspignore_is_read_edited_and_saved() {
+    let mut ide = Ide::connected();
+    ide.run("claspignore", None).unwrap();
+    assert_eq!(ide.sent()["cmd"], "get_claspignore");
+    ide.reply(Ok(json!({ "type": "claspignore", "exists": false, "entries": ["**/**"], "defaults": ["**/**"],
+        "keptOnClone": false })));
+    assert_eq!(ide.fields()[0].0, "note");
+    ide.edit("entries", "**/**\n!*.js");
+    ide.edit("keep", "true");
+    ide.click("form", "save").unwrap();
+    assert_eq!(
+        ide.sent(),
+        json!({ "cmd": "save_claspignore", "id": "S1", "path": "D:\\work\\my-app",
+            "entries": ["**/**", "!*.js"], "keepOnClone": true })
+    );
+}
+
+fn fetched() -> Value {
+    json!({ "type": "fetched", "scriptId": "NEW", "title": "Report", "versions": ["latest", "2", "1"],
+        "descriptions": { "2": "second" }, "suggestedPath": "D:\\work\\report" })
+}
+
+#[test]
+fn a_project_is_added_by_id() {
+    let mut ide = Ide::connected();
+    ide.run("add", None).unwrap();
+    assert!(!ide.enabled("form").contains(&"save".to_owned()));
+    ide.edit("input", " https://script.google.com/d/NEW/edit ");
+    ide.click("form", "fetch").unwrap();
+    assert_eq!(ide.sent(), json!({ "cmd": "fetch_info", "input": "https://script.google.com/d/NEW/edit" }));
+    ide.reply(Ok(fetched()));
+    ide.edit("version", "2");
+    assert_eq!(ide.sent(), json!({ "cmd": "suggest_path", "title": "Report", "version": "2" }));
+    ide.reply(Ok(json!({ "type": "suggested_path", "path": "D:\\work\\report-v2" })));
+    assert!(ide.fields().iter().any(|(key, _)| key == "description"));
+    ide.click("form", "save").unwrap();
+    assert_eq!(
+        ide.sent(),
+        json!({ "cmd": "add_project", "id": "NEW", "path": "D:\\work\\report-v2", "version": "2", "title": "Report" })
+    );
+}
+
+#[test]
+fn a_project_is_added_by_title() {
+    let mut ide = Ide::connected();
+    ide.run("add", None).unwrap();
+    ide.edit("input", "rep");
+    ide.click("form", "fetch").unwrap();
+    ide.host.answer_next_prompt(Some(&["B"]));
+    ide.reply(Ok(json!({ "type": "searched", "matches": [{ "id": "A", "name": "Rep 1" }, { "id": "B", "name": "Rep 2" }] })));
+    assert_eq!(
+        ide.sent(),
+        json!({ "cmd": "add_project", "id": "B", "path": "", "version": "latest", "title": "Rep 2" })
+    );
+}
+
+#[test]
+fn editing_keeps_the_folder_and_ignores_answers_for_an_earlier_form() {
+    let mut ide = Ide::connected();
+    ide.run("edit", Some("pinned:D:\\work\\pinned_one")).unwrap();
+    let earlier = ide.main.calls.remove(0).then;
+    ide.run("edit", None).unwrap();
+    ide.main.answered(earlier, Ok(fetched()), &ide.host.invocation());
+    assert_eq!(ide.fields().len(), 1, "the answer was for the other project");
+    ide.reply(Ok(fetched()));
+    ide.click("form", "save").unwrap();
+    assert_eq!(
+        ide.sent(),
+        json!({ "cmd": "edit_project", "oldId": "S1", "oldPath": "D:\\work\\my-app", "id": "NEW",
+            "path": "D:\\work\\my-app", "version": "latest" })
+    );
+}

@@ -40,10 +40,16 @@ fn starts_statement(text: &str, tokens: &[Token], mut i: usize) -> bool {
         i -= 1;
     }
     let Some(prev) = i.checked_sub(1).map(|p| &tokens[p]) else { return true };
+    // A return type, as in `(): void`, ends the declaration before
+    let typed = i >= 2 && tokens[i - 2].text == ":";
     match prev.text {
         ";" | "}" | "export" | "default" => true,
         ")" | "]" => text[prev.start..tokens[i].start].contains('\n'),
-        "return" | "typeof" | "void" | "new" | "delete" | "in" | "of" | "instanceof" | "await" | "yield" | "declare" => false,
+        "return" | "typeof" | "void" | "new" | "delete" | "in" | "of" | "instanceof" | "await" | "yield" | "declare"
+            if !typed =>
+        {
+            false
+        }
         // A value that ends its line; after an operator the expression goes on.
         t => (prev.word || t.starts_with(['"', '\'', '`', '/'])) && text[prev.start + t.len()..tokens[i].start].contains('\n'),
     }

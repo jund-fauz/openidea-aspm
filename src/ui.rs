@@ -484,7 +484,7 @@ impl Main {
         self.form_call(ctx, message, FormReply::ClaspIgnore, "Reading .claspignore...")
     }
 
-    pub fn form_answered(
+    pub(crate) fn form_answered(
         &mut self,
         root: &str,
         form: u64,

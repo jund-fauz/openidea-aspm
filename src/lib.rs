@@ -617,11 +617,11 @@ impl Main {
             host::run_command(&link::launch_command(exe.as_deref()), ctx.project().as_ref(), None)?
         };
         match out.status {
-            0 => {
+            Some(0) => {
                 self.failures = 0;
                 host::schedule(RECONNECT, 2_000)
             }
-            link::NOT_FOUND => {
+            Some(link::NOT_FOUND) => {
                 let items = [
                     PickItem::new("store", "Get ASPM from the Microsoft Store"),
                     PickItem::new("locate", "Locate aspm.exe..."),

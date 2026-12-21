@@ -29,7 +29,9 @@ fn headers() -> Vec<(String, String)> {
 }
 
 pub fn connect(project: &Project) -> Result<WebSocket, Error> {
-    WebSocket::connect(project, &WebSocketRequest { url: URL.into(), headers: headers(), subprotocol: String::new() })
+    // The IDE allows `ws` on the loopback interface; the SDK's mock knows `wss` only.
+    let url = if cfg!(test) { URL.replace("ws:", "wss:") } else { URL.into() };
+    WebSocket::connect(project, &WebSocketRequest { url, headers: headers(), subprotocol: String::new() })
 }
 
 /// The command that sends its stdin to `url` as one text frame and prints the message answering
@@ -91,6 +93,7 @@ pub fn launch_command(exe: Option<&str>) -> Command {
 pub struct Call<T> {
     /// Also the name of the timer that looks for the answer.
     pub id: String,
+    #[cfg_attr(not(test), expect(dead_code, reason = "tests look at what was sent"))]
     pub message: Value,
     /// What to do with the answer.
     pub then: T,
