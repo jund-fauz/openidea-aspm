@@ -15,11 +15,11 @@ What differs from the WebStorm plugin: [notes/parity.md](notes/parity.md) (Indon
 
 ## Permissions
 
-- `process:powershell` is required: the IDE's WebSocket sends binary frames only and ASPM reads text frames only, so commands are sent by a short-lived Windows PowerShell. See [the decision](notes/decisions/0002-kirim-perintah-lewat-powershell.md).
+- `process:powershell` is required, only to find and start the ASPM app.
 - `ide.commands` is optional: it lets the plugin run Save All before ASPM reads your files. Without it you are asked to save first.
 - Projects in Restricted Mode can't use the plugin.
 
-Needs OpenIDEA 0.1.62 (plugin API 1.25) on Windows and ASPM 2.8.0 (Store: 2.5.0) or newer; conflict actions need 2.9.0 (Store: 2.5.0).
+Needs OpenIDEA 0.1.62 (plugin API 1.25) on Windows and ASPM 2.13.0 (Store: 2.5.0) or newer. With an older ASPM the plugin shows its state and asks for the update, but sends no commands.
 
 ## Build
 
@@ -30,4 +30,4 @@ cargo test -- --include-ignored       # also opens a console window for a moment
 ../.tools/bin/openidea-plugin pack    # internal-tools.aspm-<version>.oiplugin
 ```
 
-The SDK comes from `../../src/sdk/rust/openidea-plugin`. Keep the version in `plugin.toml` and `Cargo.toml` equal. `PROTOCOL_VERSION` in `src/compat.rs` is the version of the WebStorm plugin this one matches: raise it only after porting that version's changes.
+The SDK comes from `../../src/sdk/rust/openidea-plugin`. Keep the version in `plugin.toml` and `Cargo.toml` equal. `WEBSTORM_VERSION` in `src/compat.rs` is the version of the WebStorm plugin this one matches: raise it only after porting that version's changes.

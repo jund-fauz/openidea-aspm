@@ -1,11 +1,11 @@
 id = "internal-tools.aspm"
 name = "ASPM"
-version = "0.1.0"
+version = "0.2.0"
 description = "Controls the ASPM Windows desktop app (Apps Script Project Manager) from OpenIDEA: pull, push, diff, merge, stash and run Google Apps Script projects."
 authors = ["Internal Tools"]
 categories = ["tools"]
 icon = "icon.svg"
-change-notes = "0.1.0: first version, ported from the WebStorm plugin ASPM 1.12.1."
+change-notes = "0.2.0: commands go straight to ASPM instead of through PowerShell; needs ASPM 2.13.0. 0.1.0: first version, ported from the WebStorm plugin ASPM 1.12.1."
 engines.openidea = "^1.25"
 wasm = "dist/plugin.wasm"
 # The connection reports push and sync questions, so it is opened without waiting for a command.
@@ -21,7 +21,7 @@ optional = ["ide.commands"]
 "events" = "Receives ASPM's state, log and questions."
 "storage" = "Remembers the ASPM executable you chose."
 "net:127.0.0.1" = "Listens to the ASPM desktop app on this PC (port 47821)."
-"process:powershell" = "Sends commands to the ASPM desktop app and starts it."
+"process:powershell" = "Finds and starts the ASPM desktop app."
 "ide.commands" = "Runs Save All before ASPM reads the files. Without it you are asked to save first."
 
 [[contributes.views]]

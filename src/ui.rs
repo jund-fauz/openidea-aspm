@@ -440,7 +440,7 @@ impl Main {
             .as_ref()
             .filter(|s| !compat::has(s, compat::MERGE_TOOL))
         {
-            let min = compat::since_text(s, compat::MERGE_TOOL);
+            let min = compat::min_app_text(s);
             status.push_str(&format!(
                 " Update ASPM to {min} or newer for conflict actions and Abort Merge."
             ));

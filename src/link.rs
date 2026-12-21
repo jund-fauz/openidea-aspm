@@ -1,80 +1,67 @@
 //! How this plugin talks to the ASPM app at `ws://127.0.0.1:47821`.
 //!
-//! ASPM is heard over the host's WebSocket. That WebSocket sends binary frames only and ASPM reads
-//! text frames only, so each command goes out through a short-lived PowerShell instead: it connects
-//! with the same headers, sends one text frame and prints the answer carrying its `reqId`.
-//! See `notes/decisions/0002-kirim-perintah-lewat-powershell.md`.
+//! The host's WebSocket sends binary frames only and refuses messages above 1 MiB. ASPM 2.13.0 reads
+//! binary frames and splits long messages for clients that say they are `openidea`.
+//! See `notes/decisions/0003-perintah-lewat-websocket.md`.
 
-use crate::compat::PROTOCOL_VERSION;
+use crate::compat::{PLUGIN_VERSION, WEBSTORM_VERSION};
 use openidea_plugin::Error;
-use openidea_plugin::host::{
-    self, Child, Command, ProcessOptions, Project, WebSocket, WebSocketRequest,
-};
+use openidea_plugin::host::{self, Command, Project, WebSocket, WebSocketRequest};
 use serde_json::Value;
 
 pub const URL: &str = "ws://127.0.0.1:47821";
-/// How often a command's answer is looked for.
+/// How often a command's answer is looked for: the shortest timer the IDE has.
 pub const POLL_MS: u32 = 250;
 
 /// [`launch_command`]'s exit code when ASPM is nowhere to be found.
 pub const NOT_FOUND: i32 = 3;
 
-const CHUNK: u32 = 1 << 20;
-
-/// ASPM accepts exactly this identity (and no `Origin`), and compares the version with the oldest
-/// WebStorm plugin it supports.
-fn headers() -> Vec<(String, String)> {
-    vec![
-        ("X-ASPM-Client".into(), "webstorm".into()),
-        ("X-ASPM-Client-Version".into(), PROTOCOL_VERSION.into()),
-    ]
-}
-
-pub fn connect(project: &Project) -> Result<WebSocket, Error> {
+/// `legacy` connects as the WebStorm plugin: the only client an ASPM before 2.13.0 accepts. It can't
+/// read this plugin's commands, but tells its version, so the user learns what to update.
+pub fn connect(project: &Project, legacy: bool) -> Result<WebSocket, Error> {
     // The IDE allows `ws` on the loopback interface; the SDK's mock knows `wss` only.
     let url = if cfg!(test) {
         URL.replace("ws:", "wss:")
     } else {
         URL.into()
     };
+    let (client, version) = if legacy {
+        ("webstorm", WEBSTORM_VERSION)
+    } else {
+        ("openidea", PLUGIN_VERSION)
+    };
     WebSocket::connect(
         project,
         &WebSocketRequest {
             url,
-            headers: headers(),
+            headers: vec![
+                ("X-ASPM-Client".into(), client.into()),
+                ("X-ASPM-Client-Version".into(), version.into()),
+            ],
             subprotocol: String::new(),
         },
     )
 }
 
-/// The command that sends its stdin to `url` as one text frame and prints the message answering
-/// `req_id`. Exit code 2: nothing listens there; 3: no answer in time.
-pub fn send_command(url: &str, req_id: &str, timeout_ms: u32) -> Command {
-    // Single quotes only and one line, so the script survives Windows command-line quoting.
-    let headers: String = headers()
-        .iter()
-        .map(|(n, v)| format!("$ws.Options.SetRequestHeader('{n}','{v}'); "))
-        .collect();
-    let script = format!(
-        "$ErrorActionPreference='Stop'; \
-         $m=New-Object IO.MemoryStream; [Console]::OpenStandardInput().CopyTo($m); $msg=$m.ToArray(); \
-         $ws=New-Object Net.WebSockets.ClientWebSocket; $ws.Options.Proxy=$null; {headers}\
-         $c=New-Object Threading.CancellationTokenSource; $c.CancelAfter({timeout_ms}); \
-         try {{ [void]$ws.ConnectAsync([Uri]'{url}',$c.Token).GetAwaiter().GetResult() }} catch {{ exit 2 }}; \
-         $text=[Net.WebSockets.WebSocketMessageType]::Text; \
-         $q=[string][char]34; $want=$q+'reqId'+$q+':'+$q+'{req_id}'+$q; \
-         $buf=New-Object byte[] 65536; \
-         try {{ \
-         [void]$ws.SendAsync((New-Object 'ArraySegment[byte]' (,$msg)),$text,$true,$c.Token).GetAwaiter().GetResult(); \
-         while ($true) {{ $m=New-Object IO.MemoryStream; \
-         do {{ $r=$ws.ReceiveAsync((New-Object 'ArraySegment[byte]' (,$buf)),$c.Token).GetAwaiter().GetResult(); \
-         if ($r.MessageType -eq 'Close') {{ exit 2 }}; $m.Write($buf,0,$r.Count) }} until ($r.EndOfMessage); \
-         $a=$m.ToArray(); \
-         if ([Text.Encoding]::UTF8.GetString($a).Contains($want)) {{ \
-         $o=[Console]::OpenStandardOutput(); $o.Write($a,0,$a.Length); $o.Flush(); exit 0 }} }} \
-         }} catch {{ if ($c.IsCancellationRequested) {{ exit 3 }} else {{ [Console]::Error.Write($_.Exception.Message); exit 1 }} }}"
-    );
-    powershell(&script)
+/// Puts messages back together. ASPM sends a long one in parts: a byte 1 (more follows) or 0 (last
+/// part), then a slice of the JSON. Any other frame is a whole message.
+#[derive(Default)]
+pub struct Parts(Vec<u8>);
+
+impl Parts {
+    pub fn add(&mut self, frame: Vec<u8>) -> Option<Value> {
+        match frame.split_first() {
+            Some((1, part)) => {
+                self.0.extend_from_slice(part);
+                None
+            }
+            Some((0, part)) => {
+                self.0.extend_from_slice(part);
+                serde_json::from_slice(&std::mem::take(&mut self.0)).ok()
+            }
+            _ => serde_json::from_slice(&frame).ok(),
+        }
+    }
 }
 
 fn powershell(script: &str) -> Command {
@@ -104,17 +91,19 @@ pub fn launch_command(exe: Option<&str>) -> Command {
     }
 }
 
-/// A command on its way to ASPM.
+/// A command waiting for ASPM's answer.
+///
+/// A timer looks for the answer instead of the socket's event handling it at once: only the timer of
+/// a command knows the window to show dialogs in.
 pub struct Call<T> {
-    /// Also the name of the timer that looks for the answer.
+    /// The command's `reqId`, and the name of its timer.
     pub id: String,
     #[cfg_attr(not(test), expect(dead_code, reason = "tests look at what was sent"))]
     pub message: Value,
     /// What to do with the answer.
     pub then: T,
-    child: Child,
-    out: String,
-    err: String,
+    pub answer: Option<Result<Value, String>>,
+    wait_ms: u32,
 }
 
 impl<T> Call<T> {
@@ -123,56 +112,27 @@ impl<T> Call<T> {
         id: String,
         mut message: Value,
         timeout_ms: u32,
-        project: &Project,
+        link: &WebSocket,
         then: T,
     ) -> Result<Self, Error> {
         message["reqId"] = Value::String(id.clone());
-        let options = ProcessOptions {
-            max_output_bytes: None,
-            buffer_bytes: Some(4 << 20),
-        };
-        let child = host::start_stream(
-            &send_command(URL, &id, timeout_ms),
-            Some(project),
-            Some(options),
-        )?;
-        child.write(&message.to_string())?;
-        child.close_stdin()?;
+        link.send(message.to_string().as_bytes())?;
         host::schedule(&id, POLL_MS)?;
         Ok(Self {
             id,
             message,
             then,
-            child,
-            out: String::new(),
-            err: String::new(),
+            answer: None,
+            wait_ms: timeout_ms,
         })
     }
 
     /// The answer, or why there is none, once there is one.
     pub fn poll(&mut self) -> Option<Result<Value, String>> {
-        loop {
-            let chunk = match self.child.poll(CHUNK) {
-                Ok(chunk) => chunk,
-                Err(e) => return Some(Err(e.to_string())),
-            };
-            self.out.push_str(&chunk.stdout);
-            self.err.push_str(&chunk.stderr);
-            match chunk.status {
-                Some(status) => return Some(answer(status, &self.out, &self.err)),
-                None if chunk.stdout.is_empty() => return None,
-                None => {}
-            }
-        }
-    }
-}
-
-fn answer(status: i32, out: &str, err: &str) -> Result<Value, String> {
-    match status {
-        0 => serde_json::from_str(out)
-            .map_err(|e| format!("ASPM sent an answer this plugin can't read: {e}")),
-        2 => Err("ASPM isn't running. Open the ASPM desktop app first.".into()),
-        3 => Err("ASPM didn't answer in time.".into()),
-        _ => Err(format!("Could not reach ASPM: {}", err.trim())),
+        self.wait_ms = self.wait_ms.saturating_sub(POLL_MS);
+        let late = self.wait_ms == 0;
+        self.answer
+            .take()
+            .or_else(|| late.then(|| Err("ASPM didn't answer in time.".into())))
     }
 }

@@ -99,7 +99,7 @@ pub struct State {
     pub app_public_version: Option<String>,
     #[serde(deserialize_with = "lenient")]
     pub features: Vec<String>,
-    pub min_plugin_version: Option<String>,
+    pub min_openidea_plugin_version: Option<String>,
 }
 
 impl Default for State {
@@ -118,7 +118,7 @@ impl Default for State {
             app_version: None,
             app_public_version: None,
             features: Vec::new(),
-            min_plugin_version: None,
+            min_openidea_plugin_version: None,
         }
     }
 }

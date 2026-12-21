@@ -50,9 +50,10 @@ fn state() -> Value {
             "auto_delete_archived_enabled": false, "auto_delete_archived_days": 30, "project_dir": "D:\\work" },
         "cloning": [], "running": [], "stopping": [], "chromeCount": 1, "bridgeStatus": "Chrome connected",
         "defaultDir": "D:\\work", "defaultPreserved": [".git", ".idea"], "defaultAutoArchiveDays": 14,
-        "defaultArchiveDeleteDays": 30, "appVersion": "2.9.1", "appPublicVersion": null,
-        "features": ["pull", "diff", "sync_prompt", "stop", "claspignore", "compat", "merge_tool"],
+        "defaultArchiveDeleteDays": 30, "appVersion": "2.13.0", "appPublicVersion": null,
+        "features": ["pull", "diff", "sync_prompt", "stop", "claspignore", "compat", "openidea", "merge_tool"],
         "minPluginVersion": "1.9.0", "minPluginPublicVersion": "1.6.0",
+        "minOpenideaPluginVersion": "0.2.0",
     })
 }
 
@@ -225,7 +226,7 @@ fn versions_compare_like_the_webstorm_plugin() {
     let mut s: State = serde_json::from_value(state()).unwrap();
     assert_eq!(compat::app_warning(&s), None);
     assert_eq!(compat::plugin_warning(&s), None);
-    s.min_plugin_version = Some("1.13.0".into());
+    s.min_openidea_plugin_version = Some("99.0.0".into());
     assert!(compat::plugin_warning(&s).is_some());
     // An app from before the handshake
     let old = State::default();
@@ -303,23 +304,92 @@ fn conflict_markers_need_their_order() {
 // ---- Connection ----
 
 #[test]
-fn it_introduces_itself_the_way_aspm_accepts() {
+fn it_introduces_itself_as_openidea() {
     let ide = Ide::connected();
     let socket = &ide.host.websockets()[0];
     assert_eq!(socket.request.url, "wss://127.0.0.1:47821");
-    let headers: Vec<_> = socket
-        .request
-        .headers
-        .iter()
-        .map(|(n, v)| (n.as_str(), v.as_str()))
-        .collect();
     assert_eq!(
-        headers,
+        socket.request.headers,
         [
-            ("X-ASPM-Client", "webstorm"),
-            ("X-ASPM-Client-Version", "1.12.1")
+            ("X-ASPM-Client".to_owned(), "openidea".to_owned()),
+            (
+                "X-ASPM-Client-Version".into(),
+                env!("CARGO_PKG_VERSION").into()
+            ),
         ]
     );
+}
+
+#[test]
+fn an_app_without_openidea_support_is_named_and_gets_no_commands() {
+    let mut ide = Ide::offline(&CAPS);
+    // As after two refused attempts
+    ide.main.failures = 2;
+    ide.main.connect();
+    let first = ide.host.websockets().remove(0);
+    assert_eq!(first.request.headers[0].1, "webstorm");
+    ide.socket = first.id;
+    let mut old = state();
+    old["appVersion"] = json!("2.12.1");
+    old["features"] = json!(["pull", "diff"]);
+    ide.receive(old);
+    assert_eq!(ide.rows("projects")[0], "update");
+    let refused = text(ide.run("push", None));
+    assert!(
+        refused.contains("2.13.0 or newer (running 2.12.1)"),
+        "{refused}"
+    );
+    assert!(ide.main.calls.is_empty());
+
+    // Updated meanwhile: it connects again as itself
+    ide.receive(state());
+    let sockets = ide.host.websockets();
+    assert_eq!(sockets.last().unwrap().request.headers[0].1, "openidea");
+}
+
+#[test]
+fn a_command_travels_over_the_socket_and_its_answer_finds_it() {
+    let mut ide = Ide::connected();
+    ide.run("push", None).unwrap();
+    let id = ide.main.calls[0].id.clone();
+    let sent: Value = serde_json::from_slice(&ide.host.websockets()[0].sent[0]).unwrap();
+    assert_eq!((&sent["cmd"], &sent["reqId"]), (&json!("push"), &json!(id)));
+
+    let tick = |ide: &mut Ide| {
+        let event = ide
+            .host
+            .fire_timer(&id)
+            .expect("nothing looks for the answer");
+        ide.main.handle_events(&[event], &ide.host.invocation());
+    };
+    ide.receive(json!({ "type": "cmd_result", "reqId": "call-99", "ok": true }));
+    tick(&mut ide);
+    assert_eq!(ide.main.calls.len(), 1);
+    ide.receive(json!({ "type": "cmd_result", "reqId": id, "ok": false, "error": "Busy" }));
+    tick(&mut ide);
+    assert!(ide.main.calls.is_empty());
+    assert!(ide.errors()[0].contains("Busy"));
+}
+
+#[test]
+fn a_command_ends_when_the_connection_or_the_time_does() {
+    for lost in [true, false] {
+        let mut ide = Ide::connected();
+        ide.run("push", None).unwrap();
+        let id = ide.main.calls[0].id.clone();
+        if lost {
+            ide.host.close_websocket(ide.socket).unwrap();
+            ide.ready();
+        }
+        let mut ticks = 0;
+        while let Some(event) = ide.host.fire_timer(&id) {
+            ide.main.handle_events(&[event], &ide.host.invocation());
+            ticks += 1;
+        }
+        assert_eq!(ticks, if lost { 1 } else { 120 });
+        let why = if lost { "was lost" } else { "in time" };
+        assert!(ide.errors()[0].contains(why));
+    }
 }
 
 #[test]

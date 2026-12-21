@@ -1,7 +1,7 @@
 # 0002: Perintah dikirim lewat PowerShell
 
 - Tanggal: 2026-12-21
-- Status: Berlaku
+- Status: Digantikan oleh 0003
 
 ## Konteks
 

@@ -1,30 +1,21 @@
 //! Version handshake with the ASPM app; the counterpart of `AspmCompat.java`.
-//!
-//! ASPM compares the plugin's version with a minimum counted in versions of the WebStorm plugin, and
-//! accepts no client identity but `webstorm`. This plugin has its own version line, so it introduces
-//! itself with the version of the WebStorm plugin whose protocol it implements.
 
 use crate::model::State;
 
-/// The WebStorm plugin version this plugin matches. Raise it only after porting what that version added.
-pub const PROTOCOL_VERSION: &str = "1.12.1";
 pub const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The WebStorm plugin version this plugin was ported from. Raise it only after porting what a later
+/// version added.
+pub const WEBSTORM_VERSION: &str = "1.12.1";
 
 /// A minimum app version: private build, and the first Microsoft Store release with it.
 struct Req(&'static str, &'static str);
 
-/// The first app that reports its features.
-const MIN_APP: Req = Req("2.8.0", "2.5.0");
+/// The first app that takes commands from OpenIDEA. It has every other feature too.
+const MIN_APP: Req = Req("2.13.0", "2.5.0");
 
+pub const OPENIDEA: &str = "openidea";
 pub const DIFF: &str = "diff";
 pub const MERGE_TOOL: &str = "merge_tool";
-
-fn since(feature: &str) -> Req {
-    match feature {
-        MERGE_TOOL => Req("2.9.0", "2.5.0"),
-        _ => MIN_APP,
-    }
-}
 
 fn filled(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|v| !v.is_empty())
@@ -40,8 +31,8 @@ fn app_text(state: &State) -> Option<&str> {
     filled(&state.app_public_version).or(filled(&state.app_version))
 }
 
-pub fn since_text(state: &State, feature: &str) -> &'static str {
-    min_text(state, since(feature))
+pub fn min_app_text(state: &State) -> &'static str {
+    min_text(state, MIN_APP)
 }
 
 /// A missing version counts as older.
@@ -80,7 +71,7 @@ pub fn missing(state: &State, feature: &str, what: &str) -> Option<String> {
     let running = app_text(state)
         .map(|v| format!(" (running {v})"))
         .unwrap_or_default();
-    let min = since_text(state, feature);
+    let min = min_app_text(state);
     Some(format!(
         "{what} needs ASPM desktop app {min} or newer{running}. Update ASPM from the Microsoft Store."
     ))
@@ -91,17 +82,16 @@ pub fn app_warning(state: &State) -> Option<String> {
         format!(
             "ASPM desktop app {} is older than this plugin needs ({}). Update it from the Microsoft Store to use every feature.",
             app_text(state).unwrap_or("(an older version)"),
-            min_text(state, MIN_APP)
+            min_app_text(state)
         )
     })
 }
 
 pub fn plugin_warning(state: &State) -> Option<String> {
-    let min = filled(&state.min_plugin_version)?;
-    is_older(Some(PROTOCOL_VERSION), min).then(|| {
+    let min = filled(&state.min_openidea_plugin_version)?;
+    is_older(Some(PLUGIN_VERSION), min).then(|| {
         format!(
-            "This ASPM plugin ({PLUGIN_VERSION}, matching WebStorm plugin {PROTOCOL_VERSION}) is older than ASPM {} \
-             needs (WebStorm plugin {min}). Install a newer build of it.",
+            "This ASPM plugin ({PLUGIN_VERSION}) is older than ASPM {} needs ({min}). Install a newer build of it.",
             app_text(state).unwrap_or("(unknown version)")
         )
     })

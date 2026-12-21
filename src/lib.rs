@@ -83,6 +83,9 @@ struct Panel {
 #[derive(Default)]
 pub struct Main {
     link: Option<WebSocket>,
+    parts: link::Parts,
+    /// Connected as the WebStorm plugin, see [`link::connect`].
+    legacy: bool,
     /// Failed attempts to connect since the last success.
     failures: u32,
     state: Option<State>,
@@ -149,7 +152,9 @@ impl Main {
             return;
         }
         let project = host::projects().ok().and_then(|p| p.into_iter().next());
-        match project.map(|p| link::connect(&p)) {
+        // Every second retry: a refusal by an old ASPM looks the same as no ASPM at all
+        self.legacy = self.failures > 0 && self.failures.is_multiple_of(2);
+        match project.map(|p| link::connect(&p, self.legacy)) {
             Some(Ok(ws)) => {
                 self.link = Some(ws);
                 self.failures = 0;
@@ -170,8 +175,8 @@ impl Main {
                 return self.disconnected();
             };
             let empty = batch.messages.is_empty();
-            for message in batch.messages {
-                if let Ok(message) = serde_json::from_slice(&message) {
+            for frame in batch.messages {
+                if let Some(message) = self.parts.add(frame) {
                     self.on_message(message);
                 }
             }
@@ -186,6 +191,11 @@ impl Main {
 
     fn disconnected(&mut self) {
         self.link = None;
+        self.parts = link::Parts::default();
+        for call in &mut self.calls {
+            let lost = || Err("The connection to ASPM was lost.".into());
+            call.answer.get_or_insert_with(lost);
+        }
         self.state = None;
         self.push = None;
         self.sync = None;
@@ -195,8 +205,19 @@ impl Main {
 
     fn on_message(&mut self, message: Value) {
         let text = |key: &str| message[key].as_str().unwrap_or_default().to_owned();
+        let id = text("reqId");
+        if let Some(call) = self.calls.iter_mut().find(|c| c.id == id) {
+            call.answer = Some(Ok(message));
+            return;
+        }
         match message["type"].as_str().unwrap_or_default() {
             "state" => match serde_json::from_value::<State>(message) {
+                // ASPM was updated between the two attempts to connect
+                Ok(state) if self.legacy && compat::has(&state, compat::OPENIDEA) => {
+                    self.link = None;
+                    self.failures = 0;
+                    self.connect();
+                }
                 Ok(state) => {
                     self.warn_once(&state);
                     self.state = Some(state);
@@ -383,11 +404,12 @@ impl Main {
 
     /// Sends `message`; its answer arrives in the window of `ctx`.
     fn call(&mut self, ctx: &Invocation, message: Value, then: Then) -> Result<(), Error> {
-        let project = ctx.project().ok_or("Open a project window first.")?;
-        self.call_in(&project, message, then)
+        ctx.project().ok_or("Open a project window first.")?;
+        self.send(message, then)
     }
 
-    fn call_in(&mut self, project: &Project, message: Value, then: Then) -> Result<(), Error> {
+    fn send(&mut self, message: Value, then: Then) -> Result<(), Error> {
+        self.require(compat::OPENIDEA, "This plugin")?;
         // The slow ones talk to Google
         let timeout = match message["cmd"].as_str() {
             Some("diff") => 120_000,
@@ -395,8 +417,9 @@ impl Main {
             _ => 30_000,
         };
         let id = format!("call-{}", self.new_id());
+        let link = self.link.as_ref().ok_or("ASPM isn't running.")?;
         self.calls
-            .push(Call::start(id, message, timeout, project, then)?);
+            .push(Call::start(id, message, timeout, link, then)?);
         Ok(())
     }
 
@@ -503,9 +526,8 @@ impl Main {
             .retain(|c| !matches!(&c.then, Then::Diff { root: r, .. } if r == root));
         let sent = project_at(root)
             .ok_or_else(|| Error::from("The project was closed."))
-            .and_then(|p| {
-                self.call_in(
-                    &p,
+            .and_then(|_| {
+                self.send(
                     message,
                     Then::Diff {
                         root: root.into(),

@@ -1,6 +1,8 @@
 # Jebakan
 
-- **`WebSocket::send` hanya mengirim frame binary.** Server yang hanya membaca text mengabaikannya tanpa error. Lihat keputusan 0002.
+- **`WebSocket::send` hanya mengirim frame binary.** Server yang hanya membaca text mengabaikannya tanpa error. ASPM membacanya sejak 2.13.0 (keputusan 0003).
+- **Pesan masuk di atas 1 MiB, atau antrean di atas 8 MiB, memutus koneksi** tanpa alasan yang terlihat. ASPM memecah pesan panjang untuk klien `openidea`.
+- **Timer paling cepat 250 ms**; di bawah itu `host::schedule` gagal.
 - **Frame text masuk baru diteruskan ke plugin sejak OpenIDEA 0.1.60.** Sebelumnya dibuang diam-diam. API 1.25 (0.1.62) aman.
 - **Program yang dibuka anak proses ikut dimatikan.** Host menjalankan `kill_tree` begitu program yang dijalankan plugin selesai, juga untuk `run_command` yang sukses. App yang dibuka dengan `Start-Process` dari PowerShell ikut mati. Cara yang benar: serahkan ke `explorer.exe "<path>"` dan tunggu Explorer itu selesai (`-Wait`), sehingga app menjadi anak shell Explorer.
 - **PowerShell mencetak hasil `Task` kosong.** `SendAsync(...).GetAwaiter().GetResult()` menulis `System.Threading.Tasks.VoidTaskResult` ke stdout dan merusak JSON. Beri `[void]`.
