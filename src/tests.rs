@@ -8,7 +8,7 @@ use openidea_plugin::language_features::LanguageFeatures;
 use openidea_plugin::mock::MockHost;
 use openidea_plugin::providers::Document;
 use openidea_plugin::views::{Body, FieldValue, View, ViewEvent, Views};
-use openidea_plugin::{Error, Event, Plugin, WebSocketReady};
+use openidea_plugin::{Error, Event, Plugin, ProcessOutput, WebSocketReady};
 use serde_json::{Value, json};
 
 const CAPS: [&str; 6] =
@@ -45,15 +45,15 @@ fn state() -> Value {
 }
 
 impl Ide {
-    fn offline() -> Self {
-        let host = MockHost::install().with_capabilities(&CAPS);
+    fn offline(caps: &[&str]) -> Self {
+        let host = MockHost::install().with_capabilities(caps);
         host.set_project_root(Some("D:/work/my-app"));
         host.set_declared_commands(&COMMANDS);
         Self { host, main: Main::default(), socket: 0 }
     }
 
     fn connected() -> Self {
-        let mut ide = Self::offline();
+        let mut ide = Self::offline(&CAPS);
         ide.main.connect();
         ide.socket = ide.host.websockets()[0].id;
         ide.receive(state());
@@ -306,10 +306,32 @@ fn an_unknown_folder_and_a_missing_app_are_explained() {
     let mut ide = Ide::connected();
     ide.host.set_project_root(Some("D:/elsewhere"));
     assert!(text(ide.run("push", None)).contains("Project Not Found in ASPM"));
+    drop(ide);
 
-    let mut ide = Ide::offline();
+    let mut ide = Ide::offline(&CAPS);
     ide.main.connect();
     assert!(text(ide.run("push", None)).contains("Connecting to ASPM"));
+}
+
+#[test]
+fn a_missing_app_is_opened_or_located() {
+    // The mock connects to anything it may: without the permission it stands for a closed app
+    let mut ide = Ide::offline(&["project.read", "editor.read", "events", "storage", "process:powershell"]);
+    ide.host.answer_next_prompt(None);
+    assert_eq!(ide.run("push", None), Err(Error::Cancelled));
+    assert!(ide.host.process_runs().is_empty());
+
+    ide.host.on_process("powershell", |_, _| Ok(ProcessOutput { status: Some(3), ..Default::default() }));
+    ide.host.answer_next_prompt(Some(&["store"]));
+    ide.run("open-aspm", None).unwrap();
+    assert_eq!(ide.host.opened_urls(), [crate::STORE_URL]);
+
+    ide.host.answer_next_prompt(Some(&["D:/apps/aspm.exe"]));
+    ide.run("set-path", None).unwrap();
+    ide.host.on_process("powershell", |_, _| Ok(ProcessOutput { status: Some(0), ..Default::default() }));
+    ide.run("open-aspm", None).unwrap();
+    assert_eq!(ide.host.storage()["exe"], "D:/apps/aspm.exe");
+    assert_eq!(ide.host.timers()["reconnect"], 2_000);
 }
 
 #[test]
