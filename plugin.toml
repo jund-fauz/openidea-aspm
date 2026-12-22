@@ -1,11 +1,12 @@
-id = "internal-tools.aspm"
+id = "jund-fauz.aspm"
 name = "ASPM"
-version = "0.2.0"
+version = "0.3.0"
 description = "Controls the ASPM Windows desktop app (Apps Script Project Manager) from OpenIDEA: pull, push, diff, merge, stash and run Google Apps Script projects."
-authors = ["Internal Tools"]
+authors = ["jund-fauz"]
+license = "GPL-3.0-only"
 categories = ["tools"]
 icon = "icon.svg"
-change-notes = "0.2.0: commands go straight to ASPM instead of through PowerShell; needs ASPM 2.13.0. 0.1.0: first version, ported from the WebStorm plugin ASPM 1.12.1."
+change-notes = "0.3.0: the plugin id is now jund-fauz.aspm, so remove the old internal-tools.aspm after installing this one. 0.2.0: commands go straight to ASPM instead of through PowerShell; needs ASPM 2.13.0. 0.1.0: first version, ported from the WebStorm plugin ASPM 1.12.1."
 engines.openidea = "^1.25"
 wasm = "dist/plugin.wasm"
 # The connection reports push and sync questions, so it is opened without waiting for a command.
@@ -37,7 +38,7 @@ title = "ASPM Diff"
 icon = "diff"
 location = "right"
 group = "aspm"
-when = "plugin.internal-tools.aspm.diff"
+when = "plugin.jund-fauz.aspm.diff"
 
 [[contributes.views]]
 id = "form"
@@ -45,7 +46,7 @@ title = "ASPM Edit"
 icon = "edit"
 location = "right"
 group = "aspm"
-when = "plugin.internal-tools.aspm.form"
+when = "plugin.jund-fauz.aspm.form"
 
 [[contributes.providers]]
 kinds = ["gutter-actions", "code-lenses"]

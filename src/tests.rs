@@ -86,7 +86,7 @@ impl Ide {
 
     fn ready(&mut self) {
         let event = Event::WebSocketReady(WebSocketReady {
-            plugin_id: "internal-tools.aspm".into(),
+            plugin_id: "jund-fauz.aspm".into(),
             connection: self.socket,
         });
         self.main.handle_events(&[event], &self.host.invocation());

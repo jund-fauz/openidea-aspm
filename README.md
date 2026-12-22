@@ -27,7 +27,7 @@ Needs OpenIDEA 0.1.62 (plugin API 1.25) on Windows and ASPM 2.13.0 (Store: 2.5.0
 cargo test
 cargo test -- --include-ignored       # also opens a console window for a moment
 ../.tools/bin/openidea-plugin build   # dist/plugin.wasm, checked like an install
-../.tools/bin/openidea-plugin pack    # internal-tools.aspm-<version>.oiplugin
+../.tools/bin/openidea-plugin pack    # jund-fauz.aspm-<version>.oiplugin
 ```
 
-The SDK comes from `../../src/sdk/rust/openidea-plugin`. Keep the version in `plugin.toml` and `Cargo.toml` equal. `WEBSTORM_VERSION` in `src/compat.rs` is the version of the WebStorm plugin this one matches: raise it only after porting that version's changes.
+The SDK comes from the OpenIDEA tag in `Cargo.toml`. Keep the version in `plugin.toml` and `Cargo.toml` equal. `WEBSTORM_VERSION` in `src/compat.rs` is the version of the WebStorm plugin this one matches: raise it only after porting that version's changes.
