@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ASPM</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="row">
+        <span id="status"></span>
+        <span id="launch"></span>
+      </div>
+      <div id="actions"></div>
+      <div id="banners"></div>
+    </header>
+    <main id="split">
+      <section id="list"></section>
+      <div id="divider" role="separator" aria-orientation="horizontal" aria-label="Resize the log" tabindex="0"></div>
+      <section id="log">
+        <div class="row">
+          <span id="log-title">ASPM Log</span>
+          <button id="clear" type="button">Clear</button>
+        </div>
+        <pre id="log-text" tabindex="0"></pre>
+      </section>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>

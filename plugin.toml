@@ -1,12 +1,12 @@
 id = "jund-fauz.aspm"
 name = "ASPM"
-version = "0.4.0"
+version = "0.5.0"
 description = "Controls the ASPM Windows desktop app (Apps Script Project Manager) from OpenIDEA: pull, push, diff, merge, stash and run Google Apps Script projects."
 authors = ["jund-fauz"]
 license = "GPL-3.0-only"
 categories = ["tools"]
 icon = "icon.svg"
-change-notes = "0.4.0: new icon in a solid color. 0.3.0: the plugin id is now jund-fauz.aspm, so remove the old internal-tools.aspm after installing this one. 0.2.0: commands go straight to ASPM instead of through PowerShell; needs ASPM 2.13.0. 0.1.0: first version, ported from the WebStorm plugin ASPM 1.12.1."
+change-notes = "0.5.0: the tool window looks like the one of the WebStorm plugin, with the project of this window, its buttons and the live log; questions about appsscript.json show what differs and can take Google's version (needs ASPM 2.14.0). 0.4.0: new icon in a solid color. 0.3.0: the plugin id is now jund-fauz.aspm, so remove the old internal-tools.aspm after installing this one. 0.2.0: commands go straight to ASPM instead of through PowerShell; needs ASPM 2.13.0. 0.1.0: first version, ported from the WebStorm plugin ASPM 1.12.1."
 engines.openidea = "^1.25"
 wasm = "dist/plugin.wasm"
 # The connection reports push and sync questions, so it is opened without waiting for a command.
@@ -30,6 +30,7 @@ id = "projects"
 title = "ASPM"
 icon = "icons/aspm.svg"
 location = "right"
+web = "web/index.html"
 group = "aspm"
 
 [[contributes.views]]
@@ -235,69 +236,3 @@ command = "open-aspm"
 [[contributes.menus]]
 menu = "tools"
 command = "set-path"
-
-[[contributes.menus]]
-menu = "viewItem.context"
-view = "projects"
-command = "push"
-when = "viewItemKind == project || viewItemKind == pinned"
-
-[[contributes.menus]]
-menu = "viewItem.context"
-view = "projects"
-command = "pull"
-when = "viewItemKind == project || viewItemKind == pinned"
-
-[[contributes.menus]]
-menu = "viewItem.context"
-view = "projects"
-command = "diff"
-when = "viewItemKind == project || viewItemKind == pinned"
-
-[[contributes.menus]]
-menu = "viewItem.context"
-view = "projects"
-command = "run"
-when = "viewItemKind == project || viewItemKind == pinned"
-
-[[contributes.menus]]
-menu = "viewItem.context"
-view = "projects"
-command = "stop"
-when = "viewItemKind == project || viewItemKind == pinned"
-
-[[contributes.menus]]
-menu = "viewItem.context"
-view = "projects"
-command = "toggle-pin"
-when = "viewItemKind == project || viewItemKind == pinned"
-
-[[contributes.menus]]
-menu = "viewItem.context"
-view = "projects"
-command = "claspignore"
-when = "viewItemKind == project || viewItemKind == pinned"
-
-[[contributes.menus]]
-menu = "viewItem.context"
-view = "projects"
-command = "edit"
-when = "viewItemKind == project || viewItemKind == pinned"
-
-[[contributes.menus]]
-menu = "viewItem.context"
-view = "projects"
-command = "archive"
-when = "viewItemKind == project"
-
-[[contributes.menus]]
-menu = "viewItem.context"
-view = "projects"
-command = "restore"
-when = "viewItemKind == archived"
-
-[[contributes.menus]]
-menu = "viewItem.context"
-view = "projects"
-command = "delete"
-when = "viewItemKind == project || viewItemKind == pinned || viewItemKind == archived"

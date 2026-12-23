@@ -1,11 +1,11 @@
-//! The tool window: the projects, the comparison of one project, and the form being edited. All of
-//! it is the IDE's own tree and form views.
+//! The tool window: the page with this window's project and the log (`web/`), the comparison of one
+//! project, and the form being edited. The last two are the IDE's own tree and form views.
 
 use crate::model::{
-    ClaspIgnore, Fetched, ProjectItem, PushPrompt, ScriptMatch, Settings, State, SyncPrompt, age,
-    slashes,
+    ClaspIgnore, DiffFile, Fetched, ProjectItem, PushPrompt, ScriptMatch, Settings, State,
+    SyncPrompt, age, slashes,
 };
-use crate::{FormReply, Main, Panel, Then, compat, fail, root_of, save_all};
+use crate::{FormReply, Main, Panel, Then, compat, fail, post, root_of, save_all};
 use openidea_plugin::views::{
     Body, Button, Field, FieldValue, TreeItem, View, ViewEvent, Viewport, Views,
 };
@@ -92,6 +92,9 @@ fn lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The third answer to a push question that carries both `appsscript.json` texts.
+pub const USE_GOOGLE: &str = "Use Google's & Push";
+
 /// The labels of a push question's two answers.
 pub fn push_answers(p: &PushPrompt) -> (&'static str, &'static str) {
     match p.kind.as_str() {
@@ -115,33 +118,85 @@ pub fn sync_text(p: &SyncPrompt) -> String {
     text
 }
 
-fn project_row(s: &State, p: &ProjectItem, now: i64) -> TreeItem {
-    let (kind, icon) = match (p.archived, p.pinned) {
-        (true, _) => ("archived", "archive"),
-        (_, true) => ("pinned", "pin"),
-        _ => ("project", "folder"),
-    };
-    let mut detail = Vec::new();
-    if s.is_busy(p) {
-        detail.push("Busy...".to_owned());
-    }
-    if s.stopping.contains(&p.id) {
-        detail.push("Stopping...".into());
-    } else if s.running.contains(&p.id) {
-        detail.push("Running...".into());
-    }
+fn button(id: &str, label: &str) -> Value {
+    json!({ "id": id, "label": label })
+}
+
+/// The card of this window's project, with the buttons of the WebStorm plugin's card.
+fn project_card(s: &State, p: &ProjectItem) -> Value {
+    let key = format!("project:{}", p.path);
     if p.archived {
-        detail.push(
-            p.archived_at
-                .map_or("archived".into(), |at| format!("archived {}", age(at, now))),
-        );
-    } else if let Some(at) = p.last_touched {
-        detail.push(age(at, now));
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let archived = p
+            .archived_at
+            .or(p.last_touched)
+            .map(|at| format!("  [archived {}]", age(at, now)))
+            .unwrap_or_default();
+        return json!({
+            "key": key, "title": format!("{}{archived}", p.name()), "tip": p.path, "style": "plain archived",
+            "buttons": [button("restore", "Restore"), button("delete", "Del")],
+        });
     }
-    detail.push(p.path.clone());
-    TreeItem::new(&format!("{kind}:{}", p.path), &p.name())
-        .icon(icon)
-        .detail(&detail.join(" · "))
+    let busy = s.is_busy(p);
+    let running = s.running.contains(&p.id);
+    let stopping = s.stopping.contains(&p.id);
+    let no_diff = compat::missing(s, compat::DIFF, "Diff");
+    json!({
+        "key": key, "title": p.name(), "tip": p.path,
+        "buttons": [
+            {
+                "id": "toggle-pin",
+                "label": if p.pinned { "Pinned" } else { "Pin" },
+                "style": if p.pinned { "pinned" } else { "" },
+                "tip": if p.pinned {
+                    "Pinned to top & excluded from archive. Click to unpin."
+                } else {
+                    "Pin script to top & exclude from archive"
+                },
+            },
+            {
+                "id": "pull", "label": if busy { "Busy..." } else { "Pull" }, "enabled": !busy,
+                "tip": "Replace local files with the code on Google (keeps the files listed in Settings)",
+            },
+            {
+                "id": "diff", "label": "Diff", "enabled": no_diff.is_none(),
+                "tip": no_diff.as_deref().unwrap_or(
+                    "Compare local files with Google; Merge, Stash, Pull or Push from there",
+                ),
+            },
+            button("push", "Push"),
+            button("run", if running { "Running..." } else { "Run" }),
+            {
+                "id": "stop", "label": if stopping { "Stopping..." } else { "Stop" }, "enabled": !stopping,
+                "tip": if running {
+                    "Stop the running function"
+                } else {
+                    "Stop a function running in this project's editor tab in Chrome"
+                },
+            },
+            button("edit", "Edit"),
+            {
+                "id": "claspignore", "label": ".claspignore", "enabled": !busy,
+                "tip": "Edit which files clasp push ignores",
+            },
+            {
+                "id": "archive", "label": "Archive", "enabled": !busy && !p.pinned,
+                "tip": if p.pinned { "Pinned scripts cannot be archived" } else { "Move to Archived section" },
+            },
+            button("delete", "Del"),
+        ],
+    })
+}
+
+/// Opens both sides of the `appsscript.json` a question is about.
+pub fn show_manifest(m: &DiffFile) -> Result<(), Error> {
+    compare_texts(
+        &m.path,
+        (m.remote_text.as_deref(), "Google"),
+        (m.local_text.as_deref(), "Local"),
+    )
 }
 
 fn compare_texts(
@@ -166,196 +221,116 @@ impl Main {
 
     // ---- Projects ----
 
-    fn render_projects(&self, ctx: &Invocation) -> View {
-        let root = root_of(ctx);
+    /// What the tool window's page (`web/app.js`) shows in the window of `ctx`.
+    fn page(&self, ctx: &Invocation) -> Value {
+        let on = self.state.is_some();
+        let actions: Vec<Value> = [
+            ("add", "Add Project"),
+            ("settings", "Settings"),
+            ("refresh", "Refresh"),
+        ]
+        .iter()
+        .map(|(id, label)| json!({ "id": id, "label": label, "enabled": on }))
+        .collect();
         let Some(state) = &self.state else {
-            if self.link.is_some() {
-                return View::message("Connecting to ASPM...");
-            }
-            return View::message(
-                "ASPM isn't running. This tool window controls the ASPM desktop app, which holds the project list.",
-            )
-            .button(Button::new("open-aspm", "Open ASPM"))
-            .button(Button::new("reconnect", "Reconnect"))
-            .button(Button::new("set-path", "Set Path..."))
-            .button(Button::new("get-aspm", "Get ASPM..."))
-            .status("ASPM: Not running");
+            let connecting = self.link.is_some();
+            return json!({
+                "status": if connecting { "ASPM: Connecting..." } else { "ASPM: Not running" },
+                "tone": if connecting { "" } else { "error" },
+                "launch": if connecting {
+                    vec![]
+                } else {
+                    vec![button("open-aspm", "Open ASPM"), button("set-path", "Set Path...")]
+                },
+                "actions": actions,
+                "banners": [],
+                "card": if connecting {
+                    json!({ "title": "Connecting to ASPM...", "style": "plain", "buttons": [] })
+                } else {
+                    json!({
+                        "title": "ASPM Windows app is not running.", "style": "plain",
+                        "note": "This plugin delegates all actions to the single ASPM Windows service.\nClick Open ASPM above to launch it. The connection resumes automatically.",
+                        "buttons": [{
+                            "id": "get-aspm", "style": "link",
+                            "label": "Don't have ASPM yet? Get it from the Microsoft Store",
+                        }],
+                    })
+                },
+            });
         };
-        let mut rows = Vec::new();
-        let mut warn = |key: &str, label: &str, text: &str| {
-            rows.push(TreeItem::new(key, label).icon("warning").detail(text))
+        let chrome = match (state.bridge_status.trim(), state.chrome_count) {
+            ("", 0) => "Chrome: not connected".to_owned(),
+            ("", n) => format!("Chrome: connected ({n})"),
+            (status, _) => status.to_owned(),
         };
-        if let Some(p) = &self.sync {
-            warn(
-                "question:sync",
-                &format!("{} - {}", p.title, p.name),
-                &p.question,
-            );
-        }
-        if let Some(p) = &self.push {
-            warn(
-                "question:push",
-                &format!("{} - {}", p.title, p.name),
-                &p.question,
-            );
-        }
-        if let Some(text) = compat::app_warning(state) {
-            warn("update", "Update ASPM...", &text);
+        let mut banners = Vec::new();
+        let question = match (&self.sync, &self.push) {
+            (Some(p), _) => Some((&p.title, &p.name)),
+            (_, Some(p)) => Some((&p.title, &p.name)),
+            _ => None,
+        };
+        if let Some((title, name)) = question {
+            banners.push(json!({
+                "text": format!("Waiting for answer: {title} ({name})"),
+                "buttons": [button("answer", "Answer Prompt...")],
+            }));
         }
         if let Some(text) = compat::plugin_warning(state) {
-            warn("outdated", "Update this plugin", &text);
+            banners.push(json!({ "text": text, "buttons": [] }));
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64);
-        let current = state.at(&root).or_else(|| state.containing(&root));
-        // The current project appears once, on top
-        let others = || state.projects.iter().filter(|p| current != Some(*p));
-        let groups: [(&str, &str, Vec<&ProjectItem>); 4] = [
-            (
-                "group:current",
-                "Current Project",
-                current.into_iter().collect(),
-            ),
-            (
-                "group:pinned",
-                "Pinned",
-                others().filter(|p| p.pinned && !p.archived).collect(),
-            ),
-            (
-                "group:projects",
-                "Projects",
-                others().filter(|p| !p.pinned && !p.archived).collect(),
-            ),
-            (
-                "group:archived",
-                "Archived",
-                others().filter(|p| p.archived).collect(),
-            ),
-        ];
-        for (key, title, projects) in groups
-            .iter()
-            .filter(|(_, _, projects)| !projects.is_empty())
-        {
-            let group = TreeItem::new(key, title).detail(&projects.len().to_string());
-            rows.push(group.expandable(*key != "group:archived"));
-            rows.extend(
-                projects
-                    .iter()
-                    .map(|p| project_row(state, p, now).parent(key)),
-            );
+        if let Some(text) = compat::app_warning(state) {
+            banners
+                .push(json!({ "text": text, "buttons": [button("get-aspm", "Update ASPM...")] }));
         }
-        let selected = self
-            .selected(&root)
-            .and_then(|key| state.at(key.split_once(':')?.1))
-            .or(current);
-        let idle = selected.is_some_and(|p| !p.archived && !state.is_busy(p));
-        let stopping = selected.is_some_and(|p| state.stopping.contains(&p.id));
-        let run = if stopping || selected.is_some_and(|p| state.running.contains(&p.id)) {
-            Button::new("stop", "Stop").icon("stop").enabled(!stopping)
-        } else {
-            Button::new("run", "Run Function in Chrome...")
-                .icon("run")
-                .enabled(idle)
+        let root = root_of(ctx);
+        let card = match state.at(&root).or_else(|| state.containing(&root)) {
+            Some(p) => project_card(state, p),
+            None => json!({
+                "title": "Project ini tidak ada di list ASPM.", "style": "plain",
+                "note": format!(
+                    "{}\nKlik Add Project di atas untuk mendaftarkannya ke ASPM.",
+                    root.replace('/', "\\")
+                ),
+                "buttons": [],
+            }),
         };
-        let name = selected
-            .map(|p| format!(" • {}", p.name()))
-            .unwrap_or_default();
-        let body = if rows.is_empty() {
-            Body::Message("ASPM has no projects yet. Add one with the + button.".into())
-        } else {
-            Body::Tree(rows)
-        };
-        View::new(body)
-            .button(Button::new("pull", "Pull").icon("git-pull").enabled(idle))
-            .button(
-                Button::new("diff", "Diff / Merge / Stash...")
-                    .icon("diff")
-                    .enabled(idle),
-            )
-            .button(Button::new("push", "Push").icon("git-push").enabled(idle))
-            .button(run)
-            .button(
-                Button::new("claspignore", ".claspignore...")
-                    .icon("filter")
-                    .enabled(idle),
-            )
-            .button(Button::new("add", "Add Project...").icon("plus"))
-            .button(Button::new("refresh", "Refresh").icon("refresh"))
-            .button(Button::new("log", "Show Log").icon("list"))
-            .button(Button::new("settings", "Settings...").icon("settings"))
-            .status(&format!("ASPM: Connected • {}{name}", state.bridge_status))
+        json!({
+            "status": format!("ASPM: Connected  •  {chrome}"),
+            "tone": if state.chrome_count > 0 { "ok" } else { "" },
+            "launch": [],
+            "actions": actions,
+            "banners": banners,
+            "card": card,
+        })
     }
 
-    /// The key of the project selected in the window at `root`, if ASPM still has it.
-    fn selected(&self, root: &str) -> Option<&str> {
-        let key = self.panels.get(root)?.selected.as_deref()?;
-        self.state.as_ref()?.at(key.split_once(':')?.1)?;
-        Some(key)
-    }
-
+    /// A message of the tool window's page.
     fn handle_projects(&mut self, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
-        match event {
-            ViewEvent::Select(key) => {
-                self.panel(ctx).selected = Some(key);
-                host::refresh_view("projects");
-                Ok(())
+        let ViewEvent::Message(text) = event else {
+            return Ok(());
+        };
+        let message: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        match message["op"].as_str().unwrap_or_default() {
+            op @ ("ready" | "get") => {
+                post(&json!({ "op": "page", "page": self.page(ctx) }));
+                if op == "ready" {
+                    post(&json!({ "op": "log-reset", "text": self.log }));
+                }
             }
-            ViewEvent::Activate(key) => match key.split(':').next().unwrap_or_default() {
-                "question" => self.answer(ctx, key == "question:push"),
-                "update" => self.command("get-aspm", ctx, None),
-                "project" | "pinned" | "archived" => self.pick_action(&key, ctx),
-                _ => Ok(()),
-            },
-            ViewEvent::Button(id) if id == "reconnect" => {
-                self.connect();
-                host::refresh_view("projects");
-                Ok(())
+            "clear-log" => {
+                self.log.clear();
+                post(&json!({ "op": "log-reset", "text": "" }));
             }
-            ViewEvent::Button(id) => {
-                let selected = self.selected(&root_of(ctx)).map(str::to_owned);
-                self.command(&id, ctx, selected.as_deref())
+            "command" => {
+                let id = message["id"].as_str().unwrap_or_default();
+                match self.command(id, ctx, message["key"].as_str()) {
+                    Err(e) if e != Error::Cancelled => fail("ASPM", &e.to_string()),
+                    _ => {}
+                }
             }
-            _ => Ok(()),
+            _ => {}
         }
-    }
-
-    /// Everything a project's row offers, for a double click.
-    fn pick_action(&mut self, key: &str, ctx: &Invocation) -> Result<(), Error> {
-        let p = self.target(ctx, Some(key))?;
-        let mut actions = Vec::new();
-        if p.archived {
-            actions.push(("restore", "Restore"));
-        } else {
-            actions.extend([
-                ("pull", "Pull"),
-                ("diff", "Diff / Merge / Stash..."),
-                ("push", "Push"),
-            ]);
-            let running = self
-                .state
-                .as_ref()
-                .is_some_and(|s| s.running.contains(&p.id));
-            actions.push(if running {
-                ("stop", "Stop")
-            } else {
-                ("run", "Run Function in Chrome...")
-            });
-            actions.push(("toggle-pin", if p.pinned { "Unpin" } else { "Pin" }));
-            actions.extend([("claspignore", "Edit .claspignore..."), ("edit", "Edit...")]);
-            if !p.pinned {
-                actions.push(("archive", "Archive"));
-            }
-        }
-        actions.push(("delete", "Delete from ASPM..."));
-        let items: Vec<PickItem> = actions
-            .iter()
-            .map(|(id, label)| PickItem::new(id, label))
-            .collect();
-        match host::pick(&p.name(), &items)? {
-            Some(id) => self.command(&id, ctx, Some(key)),
-            None => Ok(()),
-        }
+        Ok(())
     }
 
     // ---- Diff ----
@@ -1092,7 +1067,6 @@ impl Views for Main {
         ctx: &Invocation,
     ) -> Result<View, Error> {
         match view {
-            "projects" => Ok(self.render_projects(ctx)),
             "diff" => Ok(self.render_diff(ctx)),
             "form" => Ok(self.render_form(ctx)),
             _ => Err(Error::NotFound(view.into())),

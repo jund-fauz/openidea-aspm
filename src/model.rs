@@ -142,18 +142,21 @@ impl State {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct PushPrompt {
     pub name: String,
     pub kind: String,
     pub title: String,
     pub question: String,
     pub url: Option<String>,
+    /// Both sides of `appsscript.json` when the question is about it (ASPM 2.14.0).
+    pub manifest: Option<DiffFile>,
+    pub project_path: String,
 }
 
 /// A Pull / Push question with two answers besides Cancel.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct SyncPrompt {
     pub name: String,
     pub title: String,
@@ -162,6 +165,9 @@ pub struct SyncPrompt {
     pub secondary: String,
     #[serde(deserialize_with = "lenient")]
     pub files: Vec<String>,
+    /// Both sides of `appsscript.json` when the question is about it (ASPM 2.14.0).
+    pub manifest: Option<DiffFile>,
+    pub project_path: String,
 }
 
 /// A file that differs between the local folder and Google. A missing side has no text.

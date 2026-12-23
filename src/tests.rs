@@ -50,8 +50,8 @@ fn state() -> Value {
             "auto_delete_archived_enabled": false, "auto_delete_archived_days": 30, "project_dir": "D:\\work" },
         "cloning": [], "running": [], "stopping": [], "chromeCount": 1, "bridgeStatus": "Chrome connected",
         "defaultDir": "D:\\work", "defaultPreserved": [".git", ".idea"], "defaultAutoArchiveDays": 14,
-        "defaultArchiveDeleteDays": 30, "appVersion": "2.13.0", "appPublicVersion": null,
-        "features": ["pull", "diff", "sync_prompt", "stop", "claspignore", "compat", "openidea", "merge_tool"],
+        "defaultArchiveDeleteDays": 30, "appVersion": "2.14.0", "appPublicVersion": null,
+        "features": ["pull", "diff", "sync_prompt", "stop", "claspignore", "compat", "openidea", "merge_tool", "manifest_diff"],
         "minPluginVersion": "1.9.0", "minPluginPublicVersion": "1.6.0",
         "minOpenideaPluginVersion": "0.2.0",
     })
@@ -151,11 +151,47 @@ impl Ide {
         ));
     }
 
-    fn rows(&mut self, view: &str) -> Vec<String> {
-        let Body::Tree(rows) = self.view(view).body else {
-            panic!("no tree in {view}")
+    /// What the tool window's page last got with `op`.
+    fn posted(&self, op: &str) -> Value {
+        self.host
+            .view_messages()
+            .iter()
+            .rev()
+            .map(|(view, text)| {
+                assert_eq!(view, "projects");
+                serde_json::from_str::<Value>(text).unwrap()
+            })
+            .find(|m| m["op"] == op)
+            .unwrap_or_default()
+    }
+
+    fn page_sends(&mut self, message: Value) {
+        self.event("projects", ViewEvent::Message(message.to_string()))
+            .unwrap();
+    }
+
+    fn page(&mut self) -> Value {
+        self.page_sends(json!({ "op": "get" }));
+        self.posted("page")["page"].clone()
+    }
+
+    /// The labels of the project card's buttons, those that can't be clicked in brackets.
+    fn card(&mut self) -> Vec<String> {
+        let page = self.page();
+        let label = |b: &Value| {
+            let label = b["label"].as_str().unwrap();
+            if b["enabled"] == false {
+                format!("[{label}]")
+            } else {
+                label.to_owned()
+            }
         };
-        rows.into_iter().map(|r| r.key).collect()
+        page["card"]["buttons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(label)
+            .collect()
     }
 
     fn fields(&mut self) -> Vec<(String, FieldValue)> {
@@ -333,7 +369,7 @@ fn an_app_without_openidea_support_is_named_and_gets_no_commands() {
     old["appVersion"] = json!("2.12.1");
     old["features"] = json!(["pull", "diff"]);
     ide.receive(old);
-    assert_eq!(ide.rows("projects")[0], "update");
+    assert_eq!(ide.page()["banners"][0]["buttons"][0]["id"], "get-aspm");
     let refused = text(ide.run("push", None));
     assert!(
         refused.contains("2.13.0 or newer (running 2.12.1)"),
@@ -397,27 +433,39 @@ fn a_lost_connection_is_shown_and_tried_again() {
     let mut ide = Ide::connected();
     ide.host.close_websocket(ide.socket).unwrap();
     ide.ready();
-    assert_eq!(
-        ide.view("projects").status.as_deref(),
-        Some("ASPM: Not running")
-    );
+    let page = ide.page();
+    assert_eq!(page["status"], "ASPM: Not running");
+    assert_eq!(page["launch"][0]["id"], "open-aspm");
+    assert_eq!(page["actions"][0]["enabled"], false);
     let event = ide.host.fire_timer("reconnect").expect("no retry");
     ide.main.handle_events(&[event], &ide.host.invocation());
     ide.socket = ide.host.websockets().last().unwrap().id;
     ide.receive(state());
     assert_eq!(
-        ide.view("projects").status.as_deref(),
-        Some("ASPM: Connected • Chrome connected • My App")
+        ide.posted("changed")["op"],
+        "changed",
+        "the page isn't told"
     );
+    let page = ide.page();
+    assert_eq!(page["status"], "ASPM: Connected  •  Chrome connected");
+    assert_eq!(page["tone"], "ok");
 }
 
 #[test]
-fn the_log_goes_to_its_output_tab() {
+fn the_log_is_kept_for_the_page() {
     let mut ide = Ide::connected();
     ide.receive(json!({ "type": "log", "line": "stale" }));
     ide.receive(json!({ "type": "log_snapshot", "text": "one\n" }));
     ide.receive(json!({ "type": "log", "line": "two" }));
-    assert_eq!(ide.host.output()["ASPM"], "one\ntwo\n");
+    assert_eq!(ide.posted("log")["text"], "two\n");
+    ide.page_sends(json!({ "op": "ready" }));
+    assert_eq!(ide.posted("log-reset")["text"], "one\ntwo\n");
+
+    ide.receive(json!({ "type": "log", "line": "é".repeat(crate::MAX_LOG) }));
+    assert!(ide.main.log.len() <= crate::MAX_LOG);
+    ide.page_sends(json!({ "op": "clear-log" }));
+    assert_eq!(ide.posted("log-reset")["text"], "");
+    assert_eq!(ide.main.log, "");
 }
 
 #[test]
@@ -428,24 +476,64 @@ fn an_old_app_is_reported_once() {
     ide.receive(old.clone());
     ide.receive(old);
     assert_eq!(ide.host.notifications_with_actions().len(), 1);
-    assert_eq!(ide.rows("projects")[0], "update");
+    assert_eq!(ide.page()["banners"][0]["buttons"][0]["id"], "get-aspm");
 }
 
 // ---- Projects ----
 
 #[test]
-fn projects_are_grouped_with_the_current_one_on_top() {
+fn the_page_shows_the_card_of_this_window() {
     let mut ide = Ide::connected();
+    assert_eq!(ide.page()["card"]["title"], "My App");
+    let all = [
+        "Pin",
+        "Pull",
+        "Diff",
+        "Push",
+        "Run",
+        "Stop",
+        "Edit",
+        ".claspignore",
+        "Archive",
+        "Del",
+    ];
+    assert_eq!(ide.card(), all);
+
+    let mut busy = state();
+    busy["cloning"] = json!(["D:\\work\\my-app"]);
+    busy["running"] = json!(["S1"]);
+    busy["stopping"] = json!(["S1"]);
+    busy["features"] = json!(["openidea"]);
+    ide.receive(busy);
     assert_eq!(
-        ide.rows("projects"),
+        ide.card(),
         [
-            "group:current",
-            MINE,
-            "group:pinned",
-            "pinned:D:\\work\\pinned_one",
-            "group:archived",
-            "archived:D:\\work\\old"
+            "Pin",
+            "[Busy...]",
+            "[Diff]",
+            "Push",
+            "Running...",
+            "[Stopping...]",
+            "Edit",
+            "[.claspignore]",
+            "[Archive]",
+            "Del"
         ]
+    );
+    ide.receive(state());
+
+    ide.host.set_project_root(Some("D:/work/pinned_one"));
+    assert_eq!(ide.page()["card"]["title"], "Pinned One (v7)");
+    assert_eq!(ide.card()[0], "Pinned");
+    assert_eq!(ide.card()[8], "[Archive]");
+    ide.host.set_project_root(Some("D:/work/old"));
+    assert_eq!(ide.card(), ["Restore", "Del"]);
+    ide.host.set_project_root(Some("D:/elsewhere"));
+    assert!(
+        ide.page()["card"]["note"]
+            .as_str()
+            .unwrap()
+            .starts_with("D:\\elsewhere\n")
     );
 }
 
@@ -473,25 +561,15 @@ fn commands_act_on_the_current_or_the_given_project() {
 }
 
 #[test]
-fn the_toolbar_acts_on_the_selected_project() {
+fn the_buttons_of_the_page_run_commands() {
     let mut ide = Ide::connected();
-    ide.event(
-        "projects",
-        ViewEvent::Select("pinned:D:\\work\\pinned_one".into()),
-    )
-    .unwrap();
-    ide.click("projects", "push").unwrap();
-    assert_eq!(ide.sent()["id"], "S2");
+    let key = ide.page()["card"]["key"].clone();
+    assert_eq!(key, MINE);
+    ide.page_sends(json!({ "op": "command", "id": "push", "key": key }));
+    assert_eq!(ide.sent()["id"], "S1");
     ide.ok();
-    ide.event(
-        "projects",
-        ViewEvent::Select("archived:D:\\work\\old".into()),
-    )
-    .unwrap();
-    assert_eq!(
-        ide.enabled("projects"),
-        ["add", "refresh", "log", "settings"]
-    );
+    ide.page_sends(json!({ "op": "command", "id": "push", "key": "project:D:\\gone" }));
+    assert!(ide.errors()[0].contains("Project Not Found"));
 }
 
 #[test]
@@ -595,7 +673,8 @@ fn a_push_question_is_answered_from_its_notification() {
         .collect();
     assert_eq!(buttons, ["Open Page", "Retry Push", "Cancel"]);
     let yes = shown[0].1.actions[1].clone();
-    assert_eq!(ide.rows("projects")[0], "question:push");
+    let banner = ide.page()["banners"][0].clone();
+    assert_eq!(banner["text"], "Waiting for answer: Enable API (My App)");
 
     ide.run(&yes.command, yes.argument.as_deref()).unwrap();
     assert_eq!(
@@ -619,12 +698,63 @@ fn an_old_button_does_not_answer_a_newer_question() {
     assert!(text(ide.run(&old.command, old.argument.as_deref())).contains("no longer waits"));
 
     ide.host.answer_next_prompt(Some(&["secondary"]));
-    ide.event("projects", ViewEvent::Activate("question:sync".into()))
-        .unwrap();
+    ide.page_sends(json!({ "op": "command", "id": "answer" }));
     assert_eq!(
         ide.sent(),
         json!({ "cmd": "sync_prompt_answer", "answer": "secondary" })
     );
+}
+
+#[test]
+fn a_manifest_question_shows_what_differs_and_can_take_googles() {
+    let mut ide = Ide::connected();
+    let mut prompt = json!({ "type": "push_prompt", "name": "My App", "projectPath": "D:\\work\\my-app",
+        "kind": "manifest_overwrite", "title": "Overwrite", "question": "timeZone differs.", "url": null,
+        "manifest": { "path": "appsscript.json", "localText": "{}", "remoteText": "{1}", "baseText": null } });
+    ide.receive(prompt.clone());
+    let actions = ide.host.project_notifications()[0].1.actions.clone();
+    let labels: Vec<_> = actions.iter().map(|a| a.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["Show Diff", "Push & Overwrite", "Use Google's & Push"]
+    );
+    ide.run(&actions[0].command, actions[0].argument.as_deref())
+        .unwrap();
+    let shown = ide.host.opened_diffs()[0].0.clone();
+    assert_eq!(
+        (shown.left.as_deref(), shown.right.as_deref()),
+        (Some("{1}"), Some("{}"))
+    );
+    assert!(ide.main.push.is_some(), "looking is not answering");
+    // Unsaved edits would be lost
+    ide.host
+        .open_editor("D:/work/my-app/appsscript.json", "json", "{}", &[]);
+    ide.host.type_in_editor("x");
+    assert!(
+        text(ide.run(&actions[2].command, actions[2].argument.as_deref()))
+            .contains("Save your files")
+    );
+    drop(ide);
+
+    let mut ide = Ide::connected();
+    ide.receive(prompt.clone());
+    ide.host.answer_next_prompt(Some(&["use_remote"]));
+    ide.run("answer", None).unwrap();
+    assert_eq!(
+        ide.sent(),
+        json!({ "cmd": "push_prompt_answer", "answer": false, "choice": "use_remote" })
+    );
+    ide.ok();
+
+    // An ASPM that can't compare yet
+    let mut old = state();
+    old["features"] = json!(["openidea"]);
+    ide.receive(old);
+    prompt["manifest"] = Value::Null;
+    ide.receive(prompt);
+    let last = ide.host.project_notifications().pop().unwrap().1;
+    assert_eq!(last.actions.len(), 2);
+    assert!(format!("{last:?}").contains("2.14.0 or newer"));
 }
 
 // ---- Run ----

@@ -11,3 +11,5 @@
 - **`Error::Cancelled` dari `Views::handle` tampil sebagai pesan merah "cancelled"** di view. Ubah jadi `Ok(())`; dari perintah biasa boleh dikembalikan.
 - **Event `websocket-ready` tidak punya jendela**: `ctx.project()` kosong. Pakai `Project::notify` untuk menarget jendela, dan timer dari perintah untuk membuka dialog.
 - **`submenu` tidak berlaku di menu `tools`**, hanya di menu konteks.
+- **`post_view_message` hanya sampai ke jendela pemanggil**, kecuali dari event tanpa jendela (mis. `websocket-ready`), yang sampai ke semua jendela. Isi yang tergantung proyek jangan disiarkan: kirim `changed`, lalu tiap halaman meminta isinya sendiri.
+- **Halaman web dimuat ulang** saat view dipindah. Halaman mengirim `ready` dan menerima keadaan lengkap serta log.

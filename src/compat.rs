@@ -5,17 +5,28 @@ use crate::model::State;
 pub const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The WebStorm plugin version this plugin was ported from. Raise it only after porting what a later
 /// version added.
-pub const WEBSTORM_VERSION: &str = "1.12.1";
+pub const WEBSTORM_VERSION: &str = "1.14.0";
 
 /// A minimum app version: private build, and the first Microsoft Store release with it.
 struct Req(&'static str, &'static str);
 
-/// The first app that takes commands from OpenIDEA. It has every other feature too.
+/// The first app that takes commands from OpenIDEA. It has every other feature but
+/// those in [`since`].
 const MIN_APP: Req = Req("2.13.0", "2.5.0");
 
 pub const OPENIDEA: &str = "openidea";
 pub const DIFF: &str = "diff";
 pub const MERGE_TOOL: &str = "merge_tool";
+/// Questions carry both `appsscript.json` texts, and take the answer `use_remote`.
+pub const MANIFEST_DIFF: &str = "manifest_diff";
+
+/// The first app with `feature`.
+fn since(feature: &str) -> Req {
+    match feature {
+        MANIFEST_DIFF => Req("2.14.0", "2.6.0"),
+        _ => MIN_APP,
+    }
+}
 
 fn filled(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|v| !v.is_empty())
@@ -71,7 +82,7 @@ pub fn missing(state: &State, feature: &str, what: &str) -> Option<String> {
     let running = app_text(state)
         .map(|v| format!(" (running {v})"))
         .unwrap_or_default();
-    let min = min_app_text(state);
+    let min = min_text(state, since(feature));
     Some(format!(
         "{what} needs ASPM desktop app {min} or newer{running}. Update ASPM from the Microsoft Store."
     ))

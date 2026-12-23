@@ -1,7 +1,7 @@
 # 0001: Klien tipis dengan view native dan identitas `webstorm`
 
 - Tanggal: 2026-12-21
-- Status: Berlaku; bagian identitas digantikan oleh 0003
+- Status: Berlaku; bagian identitas digantikan oleh 0003, bagian tool window oleh 0005
 
 ## Konteks
 

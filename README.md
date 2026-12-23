@@ -1,15 +1,14 @@
 # ASPM (OpenIDEA plugin)
 
-Controls the [ASPM](https://apps.microsoft.com/detail/9P116KDPH87J) Windows desktop app (Apps Script Project Manager) from OpenIDEA. The OpenIDEA counterpart of the WebStorm plugin `aspm/webstorm-plugin-aspm` 1.12.1. All logic stays in the app; the plugin shows its state and sends its commands over `ws://127.0.0.1:47821`.
+Controls the [ASPM](https://apps.microsoft.com/detail/9P116KDPH87J) Windows desktop app (Apps Script Project Manager) from OpenIDEA. The OpenIDEA counterpart of the WebStorm plugin `aspm/webstorm-plugin-aspm` 1.14.0. All logic stays in the app; the plugin shows its state and sends its commands over `ws://127.0.0.1:47821`.
 
-- **ASPM tool window** (right): the project of this window, pinned, other and archived projects, with their state. The toolbar acts on the selected project, right-click or double-click shows everything a project offers.
+- **ASPM tool window** (right): laid out like the WebStorm one: the connection, **Add Project**, **Settings**, **Refresh**, the project of this window with all its buttons, and ASPM's live log below. It is a web page (`web/`) in the colours of the IDE's theme.
 - **Push, Pull, Run Function in Chrome, Stop, Pin, Archive, Restore, Edit, Delete**, also under **Tools** for the project of this window.
 - **ASPM Diff** tab: differences between local and Google, Merge, Stash, Stash Pop, Drop Stash, Discard, conflict resolution and Abort Merge.
 - **ASPM Edit** tab: Settings, `.claspignore`, Add Project, Edit Project.
 - **Gutter icon** on every global function of a clasp project: push and run it.
 - **Conflict markers** get *Diff*, *Use Local* and *Use Google* above them in the editor.
-- ASPM's questions (local changes, newer remote code, manifest overwrite, login, enable API) arrive as notifications with buttons, and stay at the top of the tool window until answered.
-- ASPM's live log is the **ASPM** tab of Output.
+- ASPM's questions (local changes, newer remote code, manifest overwrite, login, enable API) arrive as notifications with buttons, and stay at the top of the tool window until answered. A question about `appsscript.json` also shows what differs and can take Google's version (ASPM 2.14.0).
 
 What differs from the WebStorm plugin: [notes/parity.md](notes/parity.md) (Indonesian).
 

@@ -1,4 +1,4 @@
-# Paritas dengan plugin WebStorm ASPM 1.12.1
+# Paritas dengan plugin WebStorm ASPM 1.14.0
 
 "Port" = perilaku sama. "Disesuaikan" = ada, bentuknya beda. "Tidak bisa" = API OpenIDEA 1.25 tidak menyediakannya.
 
@@ -6,10 +6,11 @@
 | --- | --- | --- |
 | Koneksi, sambung ulang otomatis, status | Port | Sambung ulang 2, 4, 8, 16, lalu 32 detik |
 | Buka ASPM, Set Path, tautan Store | Port | Urutan pencarian sama; dibuka lewat Explorer (lihat gotchas) |
-| Daftar proyek (saat ini, disematkan, arsip) | Disesuaikan | Tree native, bukan kartu. Kode asli 1.12.1 hanya menampilkan proyek folder ini; di sini semua tampil |
-| Aksi per proyek | Disesuaikan | Toolbar untuk proyek terpilih, menu klik kanan, dan daftar aksi saat klik ganda |
-| Log langsung | Disesuaikan | Tab Output "ASPM" (maks. 1 MiB, asli 200.000 karakter); tidak menyatu dengan tool window |
+| Daftar proyek (saat ini, disematkan, arsip) | Port | Sejak 0.5.0: hanya proyek folder ini, sebagai kartu bertombol, seperti aslinya (keputusan 0005) |
+| Aksi per proyek | Port | Tombol di kartu, sejak 0.5.0 |
+| Log langsung | Port | Di bawah kartu, maks. 200.000 byte. Clear hanya mengosongkan tampilan di jendela itu dan log yang tersimpan; jendela lain menyusul saat dimuat ulang |
 | Pertanyaan push / sync | Disesuaikan | Notifikasi bertombol, bukan dialog yang muncul sendiri; juga baris di atas daftar. Notifikasi tidak bisa ditutup dari plugin setelah dijawab di tempat lain; tombolnya lalu berkata sudah tidak ditunggu |
+| Diff `appsscript.json` di pertanyaan push / sync (1.13.0) | Disesuaikan | "Show Diff" membuka diff viewer; sisi local diedit lewat "Edit the local appsscript.json", bukan di diff. Notifikasi maksimal 3 tombol, jadi Skip Push / Cancel ada di Answer Prompt |
 | Tombol "Open Page" untuk Enable API | Port | |
 | Diff local / Google | Disesuaikan | Tab "ASPM Diff" + diff viewer IDE. Sisi local tidak bisa diedit di diff viewer |
 | Merge, Stash, Pop, Drop, Discard, Abort Merge | Port | Syarat aktif tombol dan teks konfirmasi sama |
