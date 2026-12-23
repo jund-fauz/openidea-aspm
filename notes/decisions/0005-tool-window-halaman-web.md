@@ -1,7 +1,7 @@
 # 0005: Tool window memakai halaman web
 
 - Tanggal: 2026-12-23
-- Status: Berlaku; menggantikan bagian tool window dari 0001
+- Status: Berlaku; menggantikan bagian tool window dari 0001. Bagian "Diff dan form" digantikan oleh 0006
 
 ## Konteks
 

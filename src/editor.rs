@@ -81,9 +81,14 @@ impl LanguageFeatures for Main {
             argument: Some(doc.path.clone()),
         };
         vec![
-            lens("ASPM merge conflict: Diff...".into(), "file-diff"),
+            lens(
+                format!("ASPM: merge conflicts (local vs {theirs}). Resolve in merge tool..."),
+                "resolve",
+            ),
             lens("Use Local".into(), "use-local"),
             lens(format!("Use {theirs}"), "use-theirs"),
+            lens("Abort Merge".into(), "abort-merge"),
+            lens("Diff...".into(), "file-diff"),
         ]
     }
 }

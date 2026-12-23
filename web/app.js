@@ -62,28 +62,31 @@ function draw(page) {
 }
 
 const log = $("log-text");
+// The number of the next log line to ask for, and the project the shown lines are about
+let seen = null;
+let project = null;
 
-function appendLog(text) {
-  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 30;
-  log.append(text);
+const get = () => send({ op: "get", seen, project });
+
+function showLog(news) {
+  // Two answers may bring the same lines: only the one that starts where this log ends counts
+  if (!news.reset && news.from !== seen) return;
+  const atEnd = news.reset || log.scrollHeight - log.scrollTop - log.clientHeight < 30;
+  if (news.reset) log.textContent = "";
+  log.append(news.text);
   if (log.textContent.length > MAX_LOG) log.textContent = log.textContent.slice(-MAX_LOG);
   else if (log.childNodes.length > 500) log.normalize();
   if (atEnd) log.scrollTop = log.scrollHeight;
+  seen = news.seen;
+  project = news.project;
 }
 
 openidea.onMessage((text) => {
   const message = JSON.parse(text);
-  switch (message.op) {
-    case "changed": // what to show depends on the window's project, so each window asks
-      return send({ op: "get" });
-    case "page":
-      return draw(message.page);
-    case "log":
-      return appendLog(message.text);
-    case "log-reset":
-      log.textContent = message.text;
-      log.scrollTop = log.scrollHeight;
-  }
+  if (message.op === "changed") return get(); // what to show depends on the window's project
+  if (message.op !== "page") return;
+  draw(message.page);
+  showLog(message.log);
 });
 
 $("clear").addEventListener("click", () => send({ op: "clear-log" }));
@@ -113,4 +116,4 @@ divider.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 
-send({ op: "ready" });
+get();

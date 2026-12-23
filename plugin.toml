@@ -1,23 +1,24 @@
 id = "jund-fauz.aspm"
 name = "ASPM"
-version = "0.5.0"
+version = "0.6.0"
 description = "Controls the ASPM Windows desktop app (Apps Script Project Manager) from OpenIDEA: pull, push, diff, merge, stash and run Google Apps Script projects."
 authors = ["jund-fauz"]
 license = "GPL-3.0-only"
 categories = ["tools"]
 icon = "icon.svg"
-change-notes = "0.5.0: the tool window looks like the one of the WebStorm plugin, with the project of this window, its buttons and the live log; questions about appsscript.json show what differs and can take Google's version (needs ASPM 2.14.0). 0.4.0: new icon in a solid color. 0.3.0: the plugin id is now jund-fauz.aspm, so remove the old internal-tools.aspm after installing this one. 0.2.0: commands go straight to ASPM instead of through PowerShell; needs ASPM 2.13.0. 0.1.0: first version, ported from the WebStorm plugin ASPM 1.12.1."
+change-notes = "0.6.0: every dialog of the WebStorm plugin, including a three-way merge; ASPM's questions and merge conflicts open their dialog by themselves in the window of the project; the log shows only this window's project, and no longer ends up in another window. Needs permission to write project files, for the merge. 0.5.0: the tool window looks like the one of the WebStorm plugin, with the project of this window, its buttons and the live log; questions about appsscript.json show what differs and can take Google's version (needs ASPM 2.14.0). 0.4.0: new icon in a solid color. 0.3.0: the plugin id is now jund-fauz.aspm, so remove the old internal-tools.aspm after installing this one. 0.2.0: commands go straight to ASPM instead of through PowerShell; needs ASPM 2.13.0. 0.1.0: first version, ported from the WebStorm plugin ASPM 1.12.1."
 engines.openidea = "^1.25"
 wasm = "dist/plugin.wasm"
 # The connection reports push and sync questions, so it is opened without waiting for a command.
 activation = ["on-startup-finished", "on-view:*", "on-command:*", "on-event:websocket-ready", "on-event:file-saved", "on-event:project-closed"]
 
 [capabilities]
-required = ["project.read", "editor.read", "events", "storage", "net:127.0.0.1", "process:powershell"]
+required = ["project.read", "project.write", "editor.read", "events", "storage", "net:127.0.0.1", "process:powershell"]
 optional = ["ide.commands"]
 
 [capabilities.reasons]
 "project.read" = "Matches the open folder with its ASPM project and finds .clasp.json."
+"project.write" = "Saves the result of a merge, and appsscript.json when you edit it in a question."
 "editor.read" = "Finds the project of the current file, and unsaved files before a push or pull."
 "events" = "Receives ASPM's state, log and questions."
 "storage" = "Remembers the ASPM executable you chose."
@@ -33,21 +34,84 @@ location = "right"
 web = "web/index.html"
 group = "aspm"
 
-[[contributes.views]]
-id = "diff"
-title = "ASPM Diff"
-icon = "diff"
-location = "right"
-group = "aspm"
-when = "plugin.jund-fauz.aspm.diff"
+# One page draws them all: the plugin's code tells it what to show (`src/dialogs.rs`).
+[[contributes.dialogs]]
+id = "run"
+title = "Run Function"
+web = "web/dialog.html"
+width = 500
+height = 440
 
-[[contributes.views]]
-id = "form"
-title = "ASPM Edit"
-icon = "edit"
-location = "right"
-group = "aspm"
-when = "plugin.jund-fauz.aspm.form"
+[[contributes.dialogs]]
+id = "add-project"
+title = "Add New Project"
+web = "web/dialog.html"
+width = 580
+height = 400
+
+[[contributes.dialogs]]
+id = "edit-project"
+title = "Edit Project"
+web = "web/dialog.html"
+width = 580
+height = 400
+
+[[contributes.dialogs]]
+id = "pick"
+title = "Choose Project"
+web = "web/dialog.html"
+width = 580
+height = 360
+
+[[contributes.dialogs]]
+id = "claspignore"
+title = ".claspignore"
+web = "web/dialog.html"
+width = 580
+height = 520
+
+[[contributes.dialogs]]
+id = "settings"
+title = "ASPM Settings"
+web = "web/dialog.html"
+width = 580
+height = 600
+
+[[contributes.dialogs]]
+id = "diff"
+title = "Diff"
+web = "web/dialog.html"
+width = 720
+height = 500
+modeless = true
+
+[[contributes.dialogs]]
+id = "merge"
+title = "Merge"
+web = "web/dialog.html"
+width = 1200
+height = 760
+
+[[contributes.dialogs]]
+id = "launcher"
+title = "Open ASPM"
+web = "web/dialog.html"
+width = 540
+height = 210
+
+[[contributes.dialogs]]
+id = "question"
+title = "ASPM"
+web = "web/dialog.html"
+width = 560
+height = 320
+
+[[contributes.dialogs]]
+id = "manifest"
+title = "ASPM"
+web = "web/dialog.html"
+width = 920
+height = 620
 
 [[contributes.providers]]
 kinds = ["gutter-actions", "code-lenses"]
@@ -168,6 +232,16 @@ title = "ASPM: Use Theirs"
 hidden = true
 
 [[contributes.commands]]
+id = "resolve"
+title = "ASPM: Resolve in Merge Tool"
+hidden = true
+
+[[contributes.commands]]
+id = "abort-merge"
+title = "ASPM: Abort Merge"
+hidden = true
+
+[[contributes.commands]]
 id = "file-diff"
 title = "ASPM: Diff File's Project"
 hidden = true
@@ -175,21 +249,6 @@ hidden = true
 [[contributes.commands]]
 id = "answer"
 title = "ASPM: Answer ASPM's Question"
-hidden = true
-
-[[contributes.commands]]
-id = "answer-push"
-title = "ASPM: Answer Push Question"
-hidden = true
-
-[[contributes.commands]]
-id = "answer-sync"
-title = "ASPM: Answer Sync Question"
-hidden = true
-
-[[contributes.commands]]
-id = "prompt-url"
-title = "ASPM: Open Page of Push Question"
 hidden = true
 
 [[contributes.commands]]

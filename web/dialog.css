@@ -1,0 +1,264 @@
+/* The dialogs of the WebStorm plugin, in the colours of the IDE's theme. */
+* {
+  box-sizing: border-box;
+  scrollbar-color: color-mix(in srgb, var(--openidea-fg-muted) 50%, transparent) transparent;
+}
+
+:root {
+  --left: color-mix(in srgb, var(--openidea-info, #3574f0) 20%, transparent);
+  --right: color-mix(in srgb, var(--openidea-success, #369650) 22%, transparent);
+  --conflict: color-mix(in srgb, var(--openidea-danger, #db3b4b) 22%, transparent);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  color: var(--openidea-fg);
+  font: var(--openidea-font-size, 13px) var(--openidea-font-ui, sans-serif);
+}
+
+#dialog {
+  height: 100%;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fill {
+  flex: 1;
+  min-height: 0;
+}
+
+.scroll {
+  overflow: auto;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.row > input:not([type="checkbox"]) {
+  flex: 1;
+}
+
+.space {
+  flex: 1;
+}
+
+.bold {
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+
+.grey {
+  color: var(--openidea-fg-muted);
+}
+
+.text {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.error {
+  color: var(--openidea-danger, #db3b4b);
+}
+
+button {
+  min-height: 26px;
+  padding: 3px 14px;
+  border: 1px solid var(--openidea-border-button, var(--openidea-border));
+  border-radius: var(--openidea-radius-control, 4px);
+  background: var(--openidea-bg-button, transparent);
+  color: inherit;
+  font: inherit;
+}
+
+button:hover:enabled {
+  background: var(--openidea-bg-hover);
+}
+
+button.primary {
+  border-color: transparent;
+  background: var(--openidea-bg-button-primary, var(--openidea-accent));
+  color: var(--openidea-fg-button-primary, #fff);
+}
+
+button.primary:hover:enabled {
+  background: var(--openidea-bg-button-primary-hover, var(--openidea-accent));
+}
+
+button:disabled,
+input:disabled {
+  opacity: 0.5;
+}
+
+input:not([type="checkbox"]),
+select {
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--openidea-border);
+  border-radius: var(--openidea-radius-control, 4px);
+  background: var(--openidea-bg-input);
+  color: inherit;
+  font: inherit;
+}
+
+input.days {
+  flex: none;
+  width: 5em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--openidea-focus-ring);
+  outline-offset: -1px;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---- Lists ---- */
+
+.list {
+  border: 1px solid var(--openidea-border);
+  background: var(--openidea-bg-input);
+  overflow: auto;
+}
+
+.item {
+  padding: 4px 8px;
+  white-space: pre;
+  user-select: none;
+}
+
+.item:hover {
+  background: var(--openidea-bg-hover);
+}
+
+.item[aria-selected="true"] {
+  background: var(--openidea-bg-selected);
+}
+
+.empty {
+  padding: 8px;
+  color: var(--openidea-fg-muted);
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+}
+
+.entry span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  font-family: var(--openidea-font-mono, monospace);
+}
+
+.merging {
+  padding: 6px 8px;
+  border: 1px solid #e0a040;
+  background: color-mix(in srgb, #e0a040 15%, transparent);
+}
+
+.merging .row {
+  margin-top: 6px;
+}
+
+/* ---- Texts side by side: every block is a row of the grid ---- */
+
+.blocks {
+  display: grid;
+  align-content: start;
+  border: 1px solid var(--openidea-border);
+  background: var(--openidea-bg-input);
+  overflow: auto;
+}
+
+.blocks.two {
+  grid-template-columns: minmax(0, 1fr) 30px minmax(0, 1fr);
+}
+
+.blocks.three {
+  grid-template-columns: minmax(0, 1fr) 46px minmax(0, 1fr) 46px minmax(0, 1fr);
+}
+
+.blocks > .head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--openidea-border);
+  background: var(--openidea-bg);
+  font-weight: bold;
+}
+
+.code {
+  margin: 0;
+  padding: 0 8px;
+  width: 100%;
+  min-height: 3px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: 12px/18px var(--openidea-font-mono, monospace);
+  tab-size: 4;
+  white-space: pre;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  resize: none;
+  display: block;
+}
+
+.gutter {
+  display: flex;
+  justify-content: center;
+  border-inline: 1px solid var(--openidea-border);
+}
+
+.gutter button {
+  min-height: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 0;
+  line-height: 1;
+}
+
+.left {
+  background: var(--left);
+}
+
+.right,
+.both {
+  background: var(--right);
+}
+
+.conflict {
+  background: var(--conflict);
+}
+
+.done {
+  opacity: 0.55;
+}

@@ -7,12 +7,13 @@ use crate::{Main, compat};
 use openidea_plugin::language_features::LanguageFeatures;
 use openidea_plugin::mock::MockHost;
 use openidea_plugin::providers::Document;
-use openidea_plugin::views::{Body, FieldValue, View, ViewEvent, Views};
+use openidea_plugin::views::{ViewEvent, Views};
 use openidea_plugin::{Error, Event, Plugin, ProcessOutput, WebSocketReady};
 use serde_json::{Value, json};
 
-const CAPS: [&str; 6] = [
+const CAPS: [&str; 7] = [
     "project.read",
+    "project.write",
     "editor.read",
     "events",
     "storage",
@@ -20,13 +21,7 @@ const CAPS: [&str; 6] = [
     "process:powershell",
 ];
 
-const COMMANDS: [&str; 5] = [
-    "answer-push",
-    "answer-sync",
-    "prompt-url",
-    "get-aspm",
-    "push",
-];
+const COMMANDS: [&str; 2] = ["get-aspm", "push"];
 
 struct Ide {
     /// Before the host: dropping its socket needs one.
@@ -98,28 +93,47 @@ impl Ide {
             .map(|text| assert_eq!(text, None))
     }
 
-    fn view(&mut self, view: &str) -> View {
+    fn event(&mut self, view: &str, event: ViewEvent) {
         self.main
-            .render(view, None, &self.host.invocation())
-            .unwrap()
-    }
-
-    fn event(&mut self, view: &str, event: ViewEvent) -> Result<(), Error> {
-        self.main.handle(view, event, &self.host.invocation())
-    }
-
-    fn click(&mut self, view: &str, button: &str) -> Result<(), Error> {
-        let shown = self.view(view).toolbar.into_iter().find(|b| b.id == button);
-        assert!(
-            shown.is_some_and(|b| b.enabled),
-            "{button} can't be clicked in {view}"
-        );
-        self.event(view, ViewEvent::Button(button.into()))
-    }
-
-    fn edit(&mut self, field: &str, value: &str) {
-        self.event("form", ViewEvent::Field(field.into(), value.into()))
+            .handle(view, event, &self.host.invocation())
             .unwrap();
+    }
+
+    fn sends(&mut self, view: &str, message: Value) {
+        self.event(view, ViewEvent::Message(message.to_string()));
+    }
+
+    /// What the dialog's page draws, `null` when it is told to close.
+    fn dialog(&mut self, view: &str) -> Value {
+        self.sends(view, json!({ "op": "get" }));
+        let (last, text) = self.host.view_messages().pop().unwrap();
+        assert_eq!(last, view);
+        serde_json::from_str::<Value>(&text).unwrap()["dialog"].clone()
+    }
+
+    fn act(&mut self, view: &str, id: &str, mut values: Value) {
+        values["op"] = json!("act");
+        values["id"] = json!(id);
+        self.sends(view, values);
+    }
+
+    /// The page closed, because it was told to or because the user closed it.
+    fn closed(&mut self, view: &str) {
+        let event = ViewEvent::Other {
+            kind: "closed".into(),
+            data: "null".into(),
+        };
+        self.event(view, event);
+    }
+
+    fn told_to_close(&self, view: &str) -> bool {
+        self.posted_to(view, "close")["op"] == "close"
+    }
+
+    /// Switches to the window of another project, which gets the event about news too.
+    fn window(&mut self, root: &str) {
+        self.host.set_project_root(Some(root));
+        self.ready();
     }
 
     /// The one command on its way, without its `reqId`.
@@ -151,23 +165,30 @@ impl Ide {
         ));
     }
 
-    /// What the tool window's page last got with `op`.
-    fn posted(&self, op: &str) -> Value {
+    /// What the page of `view` last got with `op`.
+    fn posted_to(&self, view: &str, op: &str) -> Value {
         self.host
             .view_messages()
             .iter()
             .rev()
-            .map(|(view, text)| {
-                assert_eq!(view, "projects");
-                serde_json::from_str::<Value>(text).unwrap()
-            })
+            .filter(|(v, _)| v == view)
+            .map(|(_, text)| serde_json::from_str::<Value>(text).unwrap())
             .find(|m| m["op"] == op)
             .unwrap_or_default()
     }
 
+    fn posted(&self, op: &str) -> Value {
+        self.posted_to("projects", op)
+    }
+
     fn page_sends(&mut self, message: Value) {
-        self.event("projects", ViewEvent::Message(message.to_string()))
-            .unwrap();
+        self.sends("projects", message);
+    }
+
+    /// The log a page gets that has shown `seen` of `project`.
+    fn log(&mut self, seen: Value, project: &str) -> Value {
+        self.page_sends(json!({ "op": "get", "seen": seen, "project": project }));
+        self.posted("page")["log"].clone()
     }
 
     fn page(&mut self) -> Value {
@@ -191,22 +212,6 @@ impl Ide {
             .unwrap()
             .iter()
             .map(label)
-            .collect()
-    }
-
-    fn fields(&mut self) -> Vec<(String, FieldValue)> {
-        let Body::Form(fields) = self.view("form").body else {
-            panic!("no form")
-        };
-        fields.into_iter().map(|f| (f.key, f.value)).collect()
-    }
-
-    fn enabled(&mut self, view: &str) -> Vec<String> {
-        self.view(view)
-            .toolbar
-            .into_iter()
-            .filter(|b| b.enabled)
-            .map(|b| b.id)
             .collect()
     }
 
@@ -452,20 +457,48 @@ fn a_lost_connection_is_shown_and_tried_again() {
 }
 
 #[test]
-fn the_log_is_kept_for_the_page() {
+fn every_window_gets_the_log_of_its_project() {
     let mut ide = Ide::connected();
-    ide.receive(json!({ "type": "log", "line": "stale" }));
-    ide.receive(json!({ "type": "log_snapshot", "text": "one\n" }));
-    ide.receive(json!({ "type": "log", "line": "two" }));
-    assert_eq!(ide.posted("log")["text"], "two\n");
-    ide.page_sends(json!({ "op": "ready" }));
-    assert_eq!(ide.posted("log-reset")["text"], "one\ntwo\n");
+    ide.receive(json!({ "type": "log_snapshot",
+        "text": "[2026-12-23 14:00:01] > Pushing My App...\n[2026-12-23 14:00:02] > Pushing Pinned One...\n" }));
+    let first = ide.log(Value::Null, "");
+    assert_eq!(first["reset"], true);
+    assert_eq!(first["text"], "[2026-12-23 14:00:01] > Pushing My App...\n");
+    assert_eq!(first["project"], "My App");
 
-    ide.receive(json!({ "type": "log", "line": "é".repeat(crate::MAX_LOG) }));
-    assert!(ide.main.log.len() <= crate::MAX_LOG);
+    // The window of the other project reads the message first
+    ide.host.set_project_root(Some("D:/work/pinned_one"));
+    ide.receive(
+        json!({ "type": "log", "line": "[2026-12-23 14:00:03] SUCCESS: My App pushed.\n" }),
+    );
+    let other = ide.log(Value::Null, "");
+    assert_eq!(
+        other["text"],
+        "[2026-12-23 14:00:02] > Pushing Pinned One...\n"
+    );
+    let told = |ide: &Ide| {
+        let all = ide.host.view_messages();
+        all.iter()
+            .filter(|(v, m)| v == "projects" && m.contains("changed"))
+            .count()
+    };
+    let before = told(&ide);
+    ide.window("D:/work/my-app");
+    assert_eq!(told(&ide), before + 1, "this window's page isn't told");
+    let news = ide.log(first["seen"].clone(), "My App");
+    assert_eq!(news["reset"], false);
+    assert_eq!(news["from"], first["seen"]);
+    assert_eq!(
+        news["text"],
+        "[2026-12-23 14:00:03] SUCCESS: My App pushed.\n"
+    );
+
     ide.page_sends(json!({ "op": "clear-log" }));
-    assert_eq!(ide.posted("log-reset")["text"], "");
-    assert_eq!(ide.main.log, "");
+    assert_eq!(ide.posted("page")["log"]["text"], "");
+    ide.host.set_project_root(Some("D:/work/pinned_one"));
+    assert_ne!(ide.log(Value::Null, "")["text"], "");
+    ide.host.set_project_root(Some("D:/elsewhere"));
+    assert_eq!(ide.log(Value::Null, "")["text"], "");
 }
 
 #[test]
@@ -615,8 +648,9 @@ fn a_missing_app_is_opened_or_located() {
             ..Default::default()
         })
     });
-    ide.host.answer_next_prompt(Some(&["store"]));
     ide.run("open-aspm", None).unwrap();
+    assert_eq!(ide.dialog("launcher")["buttons"][1]["id"], "locate");
+    ide.act("launcher", "store", json!({}));
     assert_eq!(ide.host.opened_urls(), [crate::STORE_URL]);
 
     ide.host.answer_next_prompt(Some(&["D:/apps/aspm.exe"]));
@@ -655,125 +689,180 @@ fn pull_falls_back_to_its_old_name() {
 
 // ---- Questions ----
 
-#[test]
-fn a_push_question_is_answered_from_its_notification() {
-    let mut ide = Ide::connected();
-    let prompt = json!({ "type": "push_prompt", "name": "My App", "kind": "enable_api", "title": "Enable API",
-        "question": "Turn it on?", "url": "https://script.google.com/home/usersettings" });
-    ide.receive(prompt.clone());
-    ide.receive(prompt);
-    let shown = ide.host.project_notifications();
-    assert_eq!(shown.len(), 1, "a repeated question is shown once");
-    assert_eq!(shown[0].0, "D:/work/my-app");
-    let buttons: Vec<_> = shown[0]
-        .1
-        .actions
-        .iter()
-        .map(|a| a.label.as_str())
-        .collect();
-    assert_eq!(buttons, ["Open Page", "Retry Push", "Cancel"]);
-    let yes = shown[0].1.actions[1].clone();
-    let banner = ide.page()["banners"][0].clone();
-    assert_eq!(banner["text"], "Waiting for answer: Enable API (My App)");
+fn sync_prompt() -> Value {
+    json!({ "type": "sync_prompt", "kind": "remote_changed", "name": "My App", "title": "Newer Code on Google",
+        "question": "Merge first?", "primary": "Merge", "secondary": "Force Push", "files": ["a.js"] })
+}
 
-    ide.run(&yes.command, yes.argument.as_deref()).unwrap();
-    assert_eq!(
-        ide.sent(),
-        json!({ "cmd": "push_prompt_answer", "answer": true })
-    );
-    // Its buttons are still on screen
-    assert!(text(ide.run(&yes.command, yes.argument.as_deref())).contains("no longer waits"));
+fn manifest_prompt() -> Value {
+    json!({ "type": "push_prompt", "name": "My App", "projectPath": "D:\\work\\my-app",
+        "kind": "manifest_overwrite", "title": "Overwrite", "question": "timeZone differs.", "url": null,
+        "manifest": { "path": "appsscript.json", "localText": "{\r\n}\r\n", "remoteText": "{1\n}\n", "baseText": null } })
 }
 
 #[test]
-fn an_old_button_does_not_answer_a_newer_question() {
+fn a_question_opens_by_itself_in_the_window_of_its_project() {
     let mut ide = Ide::connected();
-    let mut prompt = json!({ "type": "sync_prompt", "kind": "local_changes", "name": "My App", "title": "Local Changes",
-        "question": "Keep them?", "primary": "Stash & Pull", "secondary": "Overwrite", "files": ["a.js"] });
-    ide.receive(prompt.clone());
-    let old = ide.host.project_notifications()[0].1.actions[1].clone();
-    ide.receive(json!({ "type": "sync_prompt_cleared" }));
-    prompt["question"] = json!("Another one?");
-    ide.receive(prompt);
-    assert!(text(ide.run(&old.command, old.argument.as_deref())).contains("no longer waits"));
+    ide.host.add_project("D:/work/my-app");
+    // Another window reads the message
+    ide.host.set_project_root(Some("D:/work/pinned_one"));
+    ide.receive(sync_prompt());
+    assert!(ide.host.revealed_views().is_empty());
+    ide.window("D:/work/my-app");
+    ide.window("D:/work/my-app");
+    assert_eq!(ide.host.revealed_views(), ["question"], "once");
+    let shown = ide.dialog("question");
+    assert_eq!(shown["title"], "Newer Code on Google");
+    assert_eq!(
+        (&shown["buttons"][0]["label"], &shown["cancel"]),
+        (&json!("Merge"), &json!("Cancel"))
+    );
+    let banner = ide.page()["banners"][0].clone();
+    assert_eq!(
+        banner["text"],
+        "Waiting for answer: Newer Code on Google (My App)"
+    );
 
-    ide.host.answer_next_prompt(Some(&["secondary"]));
-    ide.page_sends(json!({ "op": "command", "id": "answer" }));
+    ide.act("question", "secondary", json!({}));
     assert_eq!(
         ide.sent(),
         json!({ "cmd": "sync_prompt_answer", "answer": "secondary" })
     );
+    assert!(ide.told_to_close("question"));
+    ide.closed("question");
+    assert_eq!(ide.main.calls.len(), 1, "closing answered again");
 }
 
 #[test]
-fn a_manifest_question_shows_what_differs_and_can_take_googles() {
+fn a_question_without_a_window_opens_in_this_one_and_closing_cancels() {
     let mut ide = Ide::connected();
-    let mut prompt = json!({ "type": "push_prompt", "name": "My App", "projectPath": "D:\\work\\my-app",
-        "kind": "manifest_overwrite", "title": "Overwrite", "question": "timeZone differs.", "url": null,
-        "manifest": { "path": "appsscript.json", "localText": "{}", "remoteText": "{1}", "baseText": null } });
-    ide.receive(prompt.clone());
-    let actions = ide.host.project_notifications()[0].1.actions.clone();
-    let labels: Vec<_> = actions.iter().map(|a| a.label.as_str()).collect();
+    ide.host.set_project_root(Some("D:/elsewhere"));
+    ide.receive(sync_prompt());
+    assert_eq!(ide.host.revealed_views(), ["question"]);
+    ide.closed("question");
     assert_eq!(
-        labels,
-        ["Show Diff", "Push & Overwrite", "Use Google's & Push"]
+        ide.sent(),
+        json!({ "cmd": "sync_prompt_answer", "answer": "cancel" })
     );
-    ide.run(&actions[0].command, actions[0].argument.as_deref())
-        .unwrap();
-    let shown = ide.host.opened_diffs()[0].0.clone();
-    assert_eq!(
-        (shown.left.as_deref(), shown.right.as_deref()),
-        (Some("{1}"), Some("{}"))
-    );
-    assert!(ide.main.push.is_some(), "looking is not answering");
-    // Unsaved edits would be lost
-    ide.host
-        .open_editor("D:/work/my-app/appsscript.json", "json", "{}", &[]);
-    ide.host.type_in_editor("x");
-    assert!(
-        text(ide.run(&actions[2].command, actions[2].argument.as_deref()))
-            .contains("Save your files")
-    );
-    drop(ide);
+}
 
+#[test]
+fn a_question_answered_elsewhere_closes_and_a_newer_one_still_shows() {
     let mut ide = Ide::connected();
-    ide.receive(prompt.clone());
-    ide.host.answer_next_prompt(Some(&["use_remote"]));
-    ide.run("answer", None).unwrap();
+    ide.receive(sync_prompt());
+    ide.receive(json!({ "type": "sync_prompt_cleared" }));
+    assert!(ide.told_to_close("question"));
+    // It arrives before the page is gone
+    let mut next = sync_prompt();
+    next["question"] = json!("Another one?");
+    ide.receive(next);
+    assert_eq!(ide.host.revealed_views().len(), 1);
+    ide.closed("question");
+    assert_eq!(
+        ide.host.revealed_views().len(),
+        2,
+        "the newer question is lost"
+    );
+    assert!(ide.main.calls.is_empty(), "nobody answered it");
+    assert_eq!(ide.dialog("question")["question"], "Another one?");
+}
+
+#[test]
+fn a_push_question_offers_its_page() {
+    let mut ide = Ide::connected();
+    let url = "https://script.google.com/home/usersettings";
+    ide.receive(json!({ "type": "push_prompt", "name": "My App", "kind": "enable_api", "title": "Enable API",
+        "question": "Turn it on?", "url": url }));
+    let shown = ide.dialog("question");
+    assert_eq!(shown["buttons"][0]["label"], "Retry Push");
+    assert_eq!(
+        shown["link"]["label"],
+        format!("Open Apps Script Settings ({url})")
+    );
+    ide.act("question", "url", json!({}));
+    assert_eq!(ide.host.opened_urls(), [url]);
+    assert!(!ide.told_to_close("question"));
+    ide.act("question", "yes", json!({}));
+    assert_eq!(
+        ide.sent(),
+        json!({ "cmd": "push_prompt_answer", "answer": true })
+    );
+}
+
+#[test]
+fn a_manifest_question_shows_both_sides_and_sends_the_edited_one() {
+    let mut ide = Ide::connected();
+    ide.host.add_file("appsscript.json", "{\r\n}\r\n");
+    ide.receive(manifest_prompt());
+    assert_eq!(ide.host.revealed_views(), ["manifest"]);
+    let shown = ide.dialog("manifest");
+    assert_eq!(shown["diff"]["editable"], true);
+    assert_eq!(
+        shown["diff"]["blocks"][0],
+        json!({ "kind": "right", "left": "{1\n", "base": "{1\n", "right": "{\n" })
+    );
+    ide.act("manifest", "yes", json!({ "text": "{2\n}\n" }));
+    assert_eq!(
+        ide.sent(),
+        json!({ "cmd": "push_prompt_answer", "answer": true })
+    );
+    let project = ide.host.invocation().project().unwrap();
+    assert_eq!(project.read_file("appsscript.json").unwrap(), "{2\r\n}\r\n");
+    drop(project);
+    ide.ok();
+    ide.closed("manifest");
+
+    ide.receive(json!({ "type": "push_prompt_cleared" }));
+    ide.receive(manifest_prompt());
+    ide.act("manifest", "use_remote", json!({ "text": "{3\n}\n" }));
     assert_eq!(
         ide.sent(),
         json!({ "cmd": "push_prompt_answer", "answer": false, "choice": "use_remote" })
     );
     ide.ok();
+    ide.closed("manifest");
 
     // An ASPM that can't compare yet
     let mut old = state();
     old["features"] = json!(["openidea"]);
     ide.receive(old);
+    let mut prompt = manifest_prompt();
     prompt["manifest"] = Value::Null;
     ide.receive(prompt);
-    let last = ide.host.project_notifications().pop().unwrap().1;
-    assert_eq!(last.actions.len(), 2);
-    assert!(format!("{last:?}").contains("2.14.0 or newer"));
+    let hint = ide.dialog("question")["hint"].to_string();
+    assert!(hint.contains("2.14.0 or newer"), "{hint}");
 }
 
 // ---- Run ----
 
 #[test]
-fn running_picks_a_function_and_how() {
+fn the_run_dialog_lists_functions_and_checks_the_name() {
     let mut ide = Ide::connected();
     ide.run("run", None).unwrap();
     assert_eq!(ide.sent()["cmd"], "list_functions");
-    ide.host.answer_next_prompt(Some(&["main"]));
-    ide.host.answer_next_prompt(Some(&["reload"]));
     ide.reply(Ok(
         json!({ "type": "functions", "functions": [["main", "src/Code"], ["other", "B"]] }),
     ));
+    assert_eq!(ide.host.revealed_views(), ["run"]);
+    assert_eq!(ide.dialog("run")["functions"][1], json!(["other", "B"]));
+    ide.act(
+        "run",
+        "run",
+        json!({ "name": "1x", "push": false, "reload": true }),
+    );
+    assert!(ide.errors()[0].contains("Enter a valid function name."));
+    assert!(!ide.told_to_close("run"));
+    ide.act(
+        "run",
+        "run",
+        json!({ "name": " main ", "push": false, "reload": true }),
+    );
     assert_eq!(
         ide.sent(),
         json!({ "cmd": "run", "id": "S1", "path": "D:\\work\\my-app", "functionName": "main",
             "fileHint": "src/Code", "reload": true, "pushFirst": false })
     );
+    assert!(ide.told_to_close("run"));
 }
 
 #[test]
@@ -828,6 +917,15 @@ fn diff() -> Value {
               "localText": "new", "remoteText": null, "baseText": null } ] })
 }
 
+fn merging() -> Value {
+    let mut merging = diff();
+    merging["merge"] = json!({ "theirsLabel": "REMOTE", "files": [
+        { "path": "a.js", "base": "a\nb\n", "local": "a\nl\n", "theirs": "a\nt\n" }] });
+    merging
+}
+
+const CONFLICTED: &str = "a\r\n<<<<<<< LOCAL\r\nl\r\n=======\r\nt\r\n>>>>>>> REMOTE\r\n";
+
 #[test]
 fn a_comparison_offers_what_aspm_can_do_and_opens_files() {
     let mut ide = Ide::connected();
@@ -837,22 +935,13 @@ fn a_comparison_offers_what_aspm_can_do_and_opens_files() {
         json!({ "cmd": "diff", "id": "S1", "path": "D:\\work\\my-app" })
     );
     assert_eq!(ide.host.revealed_views(), ["diff"]);
+    assert_eq!(ide.dialog("diff")["empty"], "Loading...");
     ide.reply(Ok(diff()));
-    assert_eq!(
-        ide.enabled("diff"),
-        [
-            "refresh",
-            "pull",
-            "push",
-            "stash",
-            "stash_pop",
-            "stash_drop",
-            "discard",
-            "close"
-        ]
-    );
-    ide.event("diff", ViewEvent::Activate("file:new.js".into()))
-        .unwrap();
+    let shown = ide.dialog("diff");
+    assert_eq!(shown["title"], "Diff - My App");
+    let on = ["ready", "merge_on", "local_on", "stashes"].map(|k| shown[k].clone());
+    assert_eq!(on, [json!(true), json!(false), json!(true), json!(1)]);
+    ide.act("diff", "show", json!({ "file": "new.js" }));
     let (opened, name) = ide.host.opened_diffs().remove(0);
     assert_eq!(
         (opened.left, opened.right.as_deref(), name.as_deref()),
@@ -860,78 +949,123 @@ fn a_comparison_offers_what_aspm_can_do_and_opens_files() {
     );
 
     ide.host.answer_next_prompt(None);
-    ide.click("diff", "discard").unwrap();
+    ide.act("diff", "discard", json!({}));
     assert!(ide.main.calls.is_empty(), "not confirmed");
-    ide.click("diff", "stash").unwrap();
+    ide.act("diff", "stash", json!({}));
     assert_eq!(ide.sent()["cmd"], "stash");
-    assert_eq!(ide.enabled("diff"), ["close"]);
+    assert_eq!(ide.dialog("diff")["ready"], false);
     ide.ok();
-    assert_eq!(ide.sent()["cmd"], "diff", "compares again");
-    // ASPM's own notice asks for the same: only one stays
+    assert!(ide.main.calls.is_empty(), "it only started");
+
+    // Another window reads that it is done
+    ide.host.set_project_root(Some("D:/work/old"));
     ide.receive(json!({ "type": "sync_changed", "path": "d:/work/my-app" }));
+    assert!(ide.main.calls.is_empty());
+    ide.window("D:/work/my-app");
     assert_eq!(ide.sent()["cmd"], "diff");
     ide.reply(Ok(
         json!({ "type": "diff", "error": "clasp isn't logged in" }),
     ));
-    assert!(
-        ide.view("diff")
-            .status
-            .unwrap()
-            .contains("clasp isn't logged in")
+    let shown = ide.dialog("diff");
+    assert_eq!(
+        (&shown["status"], &shown["error"]),
+        (&json!("clasp isn't logged in"), &json!(true))
     );
 }
 
 #[test]
-fn a_conflict_is_resolved_from_the_view_or_the_editor() {
+fn a_merge_with_conflicts_opens_the_merge_dialog() {
     let mut ide = Ide::connected();
+    ide.host.add_file("a.js", CONFLICTED);
     ide.run("diff", None).unwrap();
-    let mut merging = diff();
-    merging["merge"] = json!({ "theirsLabel": "REMOTE", "files": [{ "path": "a.js", "base": "b", "local": "l", "theirs": "t" }] });
-    ide.reply(Ok(merging));
-    assert!(ide.enabled("diff").contains(&"abort_merge".to_owned()));
-    ide.host.answer_next_prompt(Some(&["their-change"]));
-    ide.event("diff", ViewEvent::Activate("conflict:a.js".into()))
-        .unwrap();
-    let opened = ide.host.opened_diffs().remove(0).0;
+    ide.reply(Ok(merging()));
+    assert_eq!(ide.host.revealed_views(), ["diff"], "it was there before");
+    ide.act("diff", "merge", json!({}));
+    ide.ok();
+    ide.receive(json!({ "type": "sync_changed", "path": "D:\\work\\my-app" }));
+    ide.reply(Ok(merging()));
+    assert_eq!(ide.host.revealed_views(), ["diff", "merge"]);
+    let shown = ide.dialog("merge");
+    assert_eq!(shown["title"], "Merge a.js");
     assert_eq!(
-        (opened.left.as_deref(), opened.right.as_deref()),
-        (Some("b"), Some("t"))
+        shown["blocks"][1],
+        json!({ "kind": "conflict", "left": "l\n", "base": "b\n", "right": "t\n" })
     );
+    ide.act("merge", "apply", json!({ "text": "a\nl\nt\n" }));
+    let project = ide.host.invocation().project().unwrap();
+    assert_eq!(project.read_file("a.js").unwrap(), "a\r\nl\r\nt\r\n");
+    drop(project);
+    assert!(ide.told_to_close("merge"));
+    assert_eq!(ide.sent()["cmd"], "diff", "compares again");
+}
 
-    // Saving the conflicted file, and only that one, compares again
-    ide.main.handle_events(
-        &[Event::FileSaved("D:/work/my-app/other.js".into())],
-        &ide.host.invocation(),
-    );
-    assert!(ide.main.calls.is_empty());
-    ide.main.handle_events(
-        &[Event::FileSaved("D:/work/my-app/a.js".into())],
-        &ide.host.invocation(),
-    );
-    assert_eq!(ide.sent()["cmd"], "diff");
-    ide.main.calls.clear();
+#[test]
+fn conflicts_left_by_a_push_open_the_dialogs_too() {
+    let mut ide = Ide::connected();
+    ide.host.add_file("a.js", CONFLICTED);
+    let line = "[2026-12-23 15:10:42] CONFLICT: My App: a.js\n";
+    ide.receive(json!({ "type": "log_snapshot", "text": line }));
+    assert!(ide.host.revealed_views().is_empty(), "an old conflict");
+    ide.host.set_project_root(Some("D:/work/old"));
+    ide.receive(json!({ "type": "log", "line": line }));
+    assert!(ide.host.revealed_views().is_empty(), "another project");
+    ide.window("D:/work/my-app");
+    ide.reply(Ok(merging()));
+    assert_eq!(ide.host.revealed_views(), ["diff", "merge"]);
+}
 
-    let text = "<<<<<<< LOCAL\nl\n=======\nt\n>>>>>>> REMOTE\n";
-    ide.host.add_file("a.js", text);
+#[test]
+fn a_conflict_is_resolved_from_the_editor() {
+    let mut ide = Ide::connected();
+    ide.host.add_file("a.js", CONFLICTED);
     let doc = Document {
         path: "D:/work/my-app/a.js".into(),
         language: "javascript".into(),
         version: 1,
-        text: text.into(),
+        text: CONFLICTED.into(),
     };
     let lenses = ide.main.code_lenses(&doc);
-    let titles: Vec<_> = lenses.iter().map(|l| l.title.as_str()).collect();
+    let commands: Vec<_> = lenses.iter().map(|l| l.command.as_str()).collect();
     assert_eq!(
-        titles,
-        ["ASPM merge conflict: Diff...", "Use Local", "Use Google"]
+        commands,
+        [
+            "resolve",
+            "use-local",
+            "use-theirs",
+            "abort-merge",
+            "file-diff"
+        ]
     );
+    assert_eq!(lenses[2].title, "Use Google");
+    let arg = lenses[0].argument.clone();
+
+    ide.run("resolve", arg.as_deref()).unwrap();
+    ide.reply(Ok(merging()));
+    assert_eq!(ide.host.revealed_views(), ["merge"]);
+    ide.run("resolve", arg.as_deref()).unwrap();
+    ide.reply(Ok(diff()));
+    assert!(ide.errors()[0].contains("no unfinished merge for a.js"));
+
     ide.host.answer_next_prompt(Some(&["true"]));
-    ide.run(&lenses[2].command, lenses[2].argument.as_deref())
-        .unwrap();
+    ide.run("use-theirs", arg.as_deref()).unwrap();
     assert_eq!(
         ide.sent(),
         json!({ "cmd": "use_remote", "id": "S1", "path": "D:\\work\\my-app", "file": "a.js" })
     );
+    ide.ok();
+    ide.host.answer_next_prompt(Some(&["true"]));
+    ide.run("abort-merge", arg.as_deref()).unwrap();
+    assert_eq!(ide.sent()["cmd"], "abort_merge");
+    ide.ok();
+
+    // Saving the conflicted file, and only that one, compares again
+    ide.run("diff", None).unwrap();
+    ide.reply(Ok(merging()));
+    for (file, calls) in [("other.js", 0), ("a.js", 1)] {
+        let event = Event::FileSaved(format!("D:/work/my-app/{file}"));
+        ide.main.handle_events(&[event], &ide.host.invocation());
+        assert_eq!(ide.main.calls.len(), calls);
+    }
 }
 
 // ---- Forms ----
@@ -940,31 +1074,25 @@ fn a_conflict_is_resolved_from_the_view_or_the_editor() {
 fn settings_are_checked_and_saved() {
     let mut ide = Ide::connected();
     ide.run("settings", None).unwrap();
-    ide.edit("preserved", ".git\n\n  notes \n");
-    ide.edit("archive_days", "0");
-    assert!(
-        text(ide.click("form", "save")).contains("Auto-archive duration must be a whole number")
-    );
-    ide.edit("archive_days", "21");
-    // Unused while its box is off
-    ide.edit("delete_days", "x");
-    ide.click("form", "save").unwrap();
+    let shown = ide.dialog("settings");
+    assert_eq!(shown["settings"]["preserved"], json!([".git"]));
+    assert_eq!(shown["defaults"]["preserved"], json!([".git", ".idea"]));
+    // The second number is unused while its box is off
+    let mut values = json!({ "preserved": [".git", "notes"], "archive": true, "archive_days": "0",
+        "delete": false, "delete_days": "x" });
+    ide.act("settings", "save", values.clone());
+    assert!(ide.errors()[0].contains("Auto-archive duration must be a whole number"));
+    values["archive_days"] = json!("21");
+    ide.act("settings", "save", values);
     assert_eq!(
         ide.sent(),
         json!({ "cmd": "save_settings", "settings": { "preserved": [".git", "notes"], "auto_archive_enabled": true,
             "auto_archive_days": 21, "auto_delete_archived_enabled": false, "auto_delete_archived_days": 30 } })
     );
     ide.reply(Err("Refused."));
-    assert!(ide.errors()[0].contains("Refused."));
-    ide.click("form", "reset").unwrap();
-    assert_eq!(
-        ide.fields()[0].1,
-        FieldValue::Multiline(".git\n.idea".into()),
-        "still open"
-    );
-    ide.click("form", "save").unwrap();
-    ide.ok();
-    assert!(matches!(ide.view("form").body, Body::Message(_)), "closed");
+    assert!(ide.errors()[1].contains("Refused."));
+    assert_eq!(ide.posted_to("settings", "idle")["op"], "idle");
+    assert!(!ide.told_to_close("settings"), "still open");
 }
 
 #[test]
@@ -976,15 +1104,19 @@ fn claspignore_is_read_edited_and_saved() {
         json!({ "type": "claspignore", "exists": false, "entries": ["**/**"], "defaults": ["**/**"],
         "keptOnClone": false }),
     ));
-    assert_eq!(ide.fields()[0].0, "note");
-    ide.edit("entries", "**/**\n!*.js");
-    ide.edit("keep", "true");
-    ide.click("form", "save").unwrap();
+    assert_eq!(ide.dialog("claspignore")["exists"], false);
+    ide.act(
+        "claspignore",
+        "save",
+        json!({ "entries": ["**/**", "!*.js"], "keep": true }),
+    );
     assert_eq!(
         ide.sent(),
         json!({ "cmd": "save_claspignore", "id": "S1", "path": "D:\\work\\my-app",
             "entries": ["**/**", "!*.js"], "keepOnClone": true })
     );
+    ide.ok();
+    assert!(ide.told_to_close("claspignore"));
 }
 
 fn fetched() -> Value {
@@ -996,15 +1128,29 @@ fn fetched() -> Value {
 fn a_project_is_added_by_id() {
     let mut ide = Ide::connected();
     ide.run("add", None).unwrap();
-    assert!(!ide.enabled("form").contains(&"save".to_owned()));
-    ide.edit("input", " https://script.google.com/d/NEW/edit ");
-    ide.click("form", "fetch").unwrap();
+    assert_eq!(ide.host.revealed_views(), ["add-project"]);
+    assert_eq!(ide.dialog("add-project")["details"], Value::Null);
+    ide.act(
+        "add-project",
+        "fetch",
+        json!({ "input": " https://script.google.com/d/NEW/edit " }),
+    );
     assert_eq!(
         ide.sent(),
         json!({ "cmd": "fetch_info", "input": "https://script.google.com/d/NEW/edit" })
     );
     ide.reply(Ok(fetched()));
-    ide.edit("version", "2");
+    let shown = ide.dialog("add-project");
+    assert_eq!(
+        (&shown["input"], &shown["busy"]),
+        (&json!("NEW"), &json!(false))
+    );
+    assert_eq!(shown["details"]["path"], "D:\\work\\report");
+    ide.act(
+        "add-project",
+        "suggest",
+        json!({ "title": "Report", "version": "2" }),
+    );
     assert_eq!(
         ide.sent(),
         json!({ "cmd": "suggest_path", "title": "Report", "version": "2" })
@@ -1012,8 +1158,15 @@ fn a_project_is_added_by_id() {
     ide.reply(Ok(
         json!({ "type": "suggested_path", "path": "D:\\work\\report-v2" }),
     ));
-    assert!(ide.fields().iter().any(|(key, _)| key == "description"));
-    ide.click("form", "save").unwrap();
+    assert_eq!(
+        ide.posted_to("add-project", "path")["path"],
+        "D:\\work\\report-v2"
+    );
+    let mut values = json!({ "input": "NEW", "title": "Report", "version": "2", "path": "" });
+    ide.act("add-project", "save", values.clone());
+    assert!(ide.errors()[0].contains("All fields are required."));
+    values["path"] = json!("D:\\work\\report-v2");
+    ide.act("add-project", "save", values);
     assert_eq!(
         ide.sent(),
         json!({ "cmd": "add_project", "id": "NEW", "path": "D:\\work\\report-v2", "version": "2", "title": "Report" })
@@ -1024,18 +1177,35 @@ fn a_project_is_added_by_id() {
 fn a_project_is_added_by_title() {
     let mut ide = Ide::connected();
     ide.run("add", None).unwrap();
-    ide.edit("input", "rep");
-    ide.click("form", "fetch").unwrap();
-    ide.host.answer_next_prompt(Some(&["B"]));
-    ide.reply(Ok(json!({ "type": "searched", "matches": [{ "id": "A", "name": "Rep 1" }, { "id": "B", "name": "Rep 2" }] })));
+    let find = |ide: &mut Ide, matches: Value| {
+        ide.act("add-project", "fetch", json!({ "input": "rep" }));
+        ide.reply(Ok(json!({ "type": "searched", "matches": matches })));
+    };
+    find(&mut ide, json!([]));
+    assert!(
+        ide.errors()[0].contains("titled \\\"rep\\\" found"),
+        "{:?}",
+        ide.errors()
+    );
+    ide.host.answer_next_prompt(None);
+    find(&mut ide, json!([{ "id": "A", "name": "Rep 1" }]));
+    assert!(ide.main.calls.is_empty(), "not confirmed");
+    find(
+        &mut ide,
+        json!([{ "id": "A", "name": "Rep 1" }, { "id": "B", "name": "Rep 2" }]),
+    );
+    assert_eq!(ide.dialog("pick")["matches"][1]["name"], "Rep 2");
+    ide.act("pick", "use", json!({ "script": "B" }));
     assert_eq!(
         ide.sent(),
         json!({ "cmd": "add_project", "id": "B", "path": "", "version": "latest", "title": "Rep 2" })
     );
+    ide.ok();
+    assert!(ide.told_to_close("pick") && ide.told_to_close("add-project"));
 }
 
 #[test]
-fn editing_keeps_the_folder_and_ignores_answers_for_an_earlier_form() {
+fn editing_keeps_the_folder_and_ignores_answers_for_an_earlier_dialog() {
     let mut ide = Ide::connected();
     ide.run("edit", Some("pinned:D:\\work\\pinned_one"))
         .unwrap();
@@ -1043,13 +1213,19 @@ fn editing_keeps_the_folder_and_ignores_answers_for_an_earlier_form() {
     ide.run("edit", None).unwrap();
     ide.main
         .answered(earlier, Ok(fetched()), &ide.host.invocation());
+    let shown = ide.dialog("edit-project");
     assert_eq!(
-        ide.fields().len(),
-        1,
-        "the answer was for the other project"
+        (&shown["details"], &shown["busy"]),
+        (&Value::Null, &json!(true))
     );
     ide.reply(Ok(fetched()));
-    ide.click("form", "save").unwrap();
+    let details = ide.dialog("edit-project")["details"].clone();
+    assert_eq!(details["path"], "D:\\work\\my-app");
+    ide.act(
+        "edit-project",
+        "save",
+        json!({ "input": "NEW", "title": "Report", "version": "latest", "path": details["path"] }),
+    );
     assert_eq!(
         ide.sent(),
         json!({ "cmd": "edit_project", "oldId": "S1", "oldPath": "D:\\work\\my-app", "id": "NEW",
