@@ -963,6 +963,12 @@ fn a_comparison_offers_what_aspm_can_do_and_opens_files() {
     assert!(ide.main.calls.is_empty());
     ide.window("D:/work/my-app");
     assert_eq!(ide.sent()["cmd"], "diff");
+    let shown = ide.dialog("diff");
+    assert_eq!(
+        (&shown["files"], &shown["empty"]),
+        (&json!([]), &json!("Loading...")),
+        "not the files of the last comparison"
+    );
     ide.reply(Ok(
         json!({ "type": "diff", "error": "clasp isn't logged in" }),
     ));

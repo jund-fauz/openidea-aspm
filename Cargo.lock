@@ -106,7 +106,7 @@ dependencies = [
 
 [[package]]
 name = "openidea-plugin-aspm"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "openidea-plugin",
  "serde",

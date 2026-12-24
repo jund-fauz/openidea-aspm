@@ -64,6 +64,8 @@ pub struct DiffPanel {
     pub status: String,
     pub error: bool,
     pub busy: bool,
+    /// Busy with a comparison, so the files of the last one are not shown.
+    comparing: bool,
     /// Open the merge dialog once the next comparison finds conflicts.
     pub resolve: bool,
 }
@@ -76,6 +78,7 @@ impl DiffPanel {
             status: String::new(),
             error: false,
             busy: false,
+            comparing: false,
             resolve: false,
         }
     }
@@ -375,7 +378,7 @@ impl Main {
             } else {
                 "No differences"
             },
-            "files": d.iter().flat_map(|d| &d.files)
+            "files": d.iter().filter(|_| !(panel.busy && panel.comparing)).flat_map(|d| &d.files)
                 .map(|f| json!({ "path": f.path, "summary": f.summary }))
                 .collect::<Vec<_>>(),
             "merge": merging.map(|m| json!({
@@ -944,6 +947,7 @@ impl Main {
             return;
         };
         panel.busy = true;
+        panel.comparing = true;
         panel.say("Reading local files and fetching from Google...", false);
         let project = panel.project.clone();
         // Only the newest answer counts
@@ -959,6 +963,7 @@ impl Main {
         );
         if let (Err(e), Some(panel)) = (sent, self.panel(ctx).diff()) {
             panel.busy = false;
+            panel.comparing = false;
             panel.say(&e.to_string(), true);
         }
         self.redraw(ctx, "diff");
@@ -974,6 +979,7 @@ impl Main {
             return;
         };
         panel.busy = false;
+        panel.comparing = false;
         let resolve = std::mem::take(&mut panel.resolve);
         let mut conflict = None;
         match answer.and_then(|v| serde_json::from_value::<Diff>(v).map_err(|e| e.to_string())) {

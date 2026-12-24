@@ -394,7 +394,8 @@ const dialogs = {
   diff(d) {
     const conflicts = d.merge?.files ?? [];
     const paths = d.files.map((f) => f.path);
-    if (!paths.includes(selectedFile)) selectedFile = paths[0] ?? null;
+    // The list is empty while it loads; the selection is for the new one
+    if (paths.length && !paths.includes(selectedFile)) selectedFile = paths[0];
     // Resolve and Use ... act on the selected file
     if (conflicts.length && !conflicts.includes(selectedFile)) {
       selectedFile = conflicts.find((c) => paths.includes(c)) ?? selectedFile;
@@ -445,7 +446,7 @@ const dialogs = {
       panel || null,
       files.node,
       row(
-        tool("Show Diff", "show", selectedFile != null, "Open the selected file in the diff viewer (Google on the left, local on the right)"),
+        tool("Show Diff", "show", paths.includes(selectedFile), "Open the selected file in the diff viewer (Google on the left, local on the right)"),
         tool("Refresh", "refresh", d.ready),
         tool("Pull", "pull", d.ready, "Replace local files with the code on Google"),
         tool("Push", "push", d.ready, "Send local files to Google (clasp push)"),

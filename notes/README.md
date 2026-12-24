@@ -16,7 +16,7 @@
 
 ## Jurnal
 
-- [2026-12-24](journal/2026-12-24.md): entri aktif didahulukan bila satu folder terdaftar dua kali, 0.6.1
+- [2026-12-24](journal/2026-12-24.md): entri aktif didahulukan bila satu folder terdaftar dua kali, 0.6.1; list Diff dikosongkan selama membandingkan ulang, 0.6.2
 - [2026-12-23](journal/2026-12-23.md): ikon polos, 0.4.0; tool window seperti WebStorm, 0.5.0; semua dialog dan log per proyek, 0.6.0
 - [2026-12-22](journal/2026-12-22.md): ID baru, repo publik, 0.3.0
 - [2026-12-21](journal/2026-12-21.md): port pertama, versi 0.1.0, lalu 0.2.0
