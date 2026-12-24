@@ -5,7 +5,7 @@ use crate::model::State;
 pub const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The WebStorm plugin version this plugin was ported from. Raise it only after porting what a later
 /// version added.
-pub const WEBSTORM_VERSION: &str = "1.14.0";
+pub const WEBSTORM_VERSION: &str = "1.14.1";
 
 /// A minimum app version: private build, and the first Microsoft Store release with it.
 struct Req(&'static str, &'static str);

@@ -1,4 +1,4 @@
-# Paritas dengan plugin WebStorm ASPM 1.14.0
+# Paritas dengan plugin WebStorm ASPM 1.14.1
 
 "Port" = perilaku sama. "Disesuaikan" = ada, bentuknya beda. "Tidak bisa" = API OpenIDEA 1.25 tidak menyediakannya.
 

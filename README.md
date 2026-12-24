@@ -1,6 +1,6 @@
 # ASPM (OpenIDEA plugin)
 
-Controls the [ASPM](https://apps.microsoft.com/detail/9P116KDPH87J) Windows desktop app (Apps Script Project Manager) from OpenIDEA. The OpenIDEA counterpart of the WebStorm plugin `aspm/webstorm-plugin-aspm` 1.14.0. All logic stays in the app; the plugin shows its state and sends its commands over `ws://127.0.0.1:47821`.
+Controls the [ASPM](https://apps.microsoft.com/detail/9P116KDPH87J) Windows desktop app (Apps Script Project Manager) from OpenIDEA. The OpenIDEA counterpart of the WebStorm plugin `aspm/webstorm-plugin-aspm` 1.14.1. All logic stays in the app; the plugin shows its state and sends its commands over `ws://127.0.0.1:47821`.
 
 - **ASPM tool window** (right): laid out like the WebStorm one: the connection, **Add Project**, **Settings**, **Refresh**, the project of this window with all its buttons, and below it ASPM's live log about that project. It is a web page (`web/`) in the colours of the IDE's theme.
 - **Push, Pull, Run Function in Chrome, Stop, Pin, Archive, Restore, Edit, Delete**, also under **Tools** for the project of this window.

@@ -1232,3 +1232,30 @@ fn editing_keeps_the_folder_and_ignores_answers_for_an_earlier_dialog() {
             "path": "D:\\work\\my-app", "version": "latest" })
     );
 }
+
+/// ASPM lists the folder twice: an archived entry with an old script id, then the active one.
+#[test]
+fn a_folder_listed_twice_shows_the_active_entry() {
+    let item = |id: &str, path: &str, archived| ProjectItem {
+        id: id.into(),
+        path: path.into(),
+        archived,
+        ..Default::default()
+    };
+    let mut s = State {
+        projects: vec![
+            item("old", "D:\\work\\app", true),
+            item("new", "D:\\work\\app", false),
+            item("second", "D:\\work\\app", false),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(s.at("d:/work/app").unwrap().id, "new");
+    assert_eq!(s.containing("D:/work/app/a.js").unwrap().id, "new");
+    // The deepest folder still wins, archived or not
+    s.projects.push(item("nested", "D:\\work\\app\\sub", true));
+    assert_eq!(s.containing("D:/work/app/sub/a.js").unwrap().id, "nested");
+    // Only archived entries: the first
+    s.projects.retain(|p| p.archived);
+    assert_eq!(s.at("D:/work/app").unwrap().id, "old");
+}

@@ -1,6 +1,7 @@
 //! The JSON payloads of the ASPM Windows app (`state_payload`, `diff_payload`, ... in its `app.rs`).
 
 use serde::{Deserialize, Deserializer, Serialize};
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 /// `null` and a missing field both mean the default, as in the JetBrains plugin.
@@ -124,16 +125,21 @@ impl Default for State {
 }
 
 impl State {
+    /// The project in the folder `path`. ASPM may list a folder twice, with an old script id and a
+    /// new one: the entry that isn't archived counts, then the first.
     pub fn at(&self, path: &str) -> Option<&ProjectItem> {
-        self.projects.iter().find(|p| p.is_at(path))
+        self.projects
+            .iter()
+            .filter(|p| p.is_at(path))
+            .min_by_key(|p| p.archived)
     }
 
-    /// The project whose folder holds `file`: the deepest one.
+    /// The project whose folder holds `file`: the deepest one, chosen as in [`State::at`].
     pub fn containing(&self, file: &str) -> Option<&ProjectItem> {
         self.projects
             .iter()
             .filter(|p| p.relative(file).is_some())
-            .max_by_key(|p| normalize(&p.path).len())
+            .min_by_key(|p| (Reverse(normalize(&p.path).len()), p.archived))
     }
 
     pub fn is_busy(&self, p: &ProjectItem) -> bool {

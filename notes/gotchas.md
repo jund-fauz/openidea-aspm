@@ -13,3 +13,4 @@
 - **`submenu` tidak berlaku di menu `tools`**, hanya di menu konteks.
 - **`post_view_message` hanya sampai ke jendela pemanggil**, kecuali dari event tanpa jendela (mis. `websocket-ready`), yang sampai ke semua jendela. Isi yang tergantung proyek jangan disiarkan: kirim `changed`, lalu tiap halaman meminta isinya sendiri.
 - **Halaman web dimuat ulang** saat view dipindah. Halaman mengirim `ready` dan menerima keadaan lengkap serta log.
+- **Satu folder bisa terdaftar dua kali di ASPM** dengan Script ID berbeda, mis. entri lama yang diarsipkan dan entri baru. Path saja tidak unik: cari proyek lewat `State::at` / `State::containing`, yang mendahulukan entri aktif.
