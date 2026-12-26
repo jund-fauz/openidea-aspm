@@ -13,6 +13,7 @@
 | Diff `appsscript.json` di pertanyaan push / sync (1.13.0) | Port | Sisi local bisa diedit di dialog kalau proyeknya ada di jendela itu |
 | Tombol "Open Page" untuk Enable API | Port | |
 | Diff local / Google | Disesuaikan | Dialog Diff tanpa modal; satu file dibuka di diff viewer IDE, yang sisi local-nya tidak bisa diedit |
+| (tidak ada) Bandingkan dua versi library | Tambahan | Hanya di sini, sejak 0.7.0 (keputusan 0007) |
 | Merge, Stash, Pop, Drop, Discard, Abort Merge | Port | Syarat aktif tombol dan teks konfirmasi sama |
 | Merge 3 arah (Resolve) | Port | Dialog sendiri (`web/dialog.js`), karena tool merge IDE tidak terbuka untuk plugin. Terbuka sendiri setelah Merge / Stash Pop, dan juga setelah Merge dari pertanyaan Push (di WebStorm tidak) |
 | Banner konflik di editor | Disesuaikan | Code lens di atas marker pertama, dengan kelima aksinya; tidak ada API banner. Hanya untuk JS, TS, JSON, HTML, dan teks polos |

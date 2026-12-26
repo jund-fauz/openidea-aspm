@@ -46,7 +46,8 @@ fn state() -> Value {
         "cloning": [], "running": [], "stopping": [], "chromeCount": 1, "bridgeStatus": "Chrome connected",
         "defaultDir": "D:\\work", "defaultPreserved": [".git", ".idea"], "defaultAutoArchiveDays": 14,
         "defaultArchiveDeleteDays": 30, "appVersion": "2.14.0", "appPublicVersion": null,
-        "features": ["pull", "diff", "sync_prompt", "stop", "claspignore", "compat", "openidea", "merge_tool", "manifest_diff"],
+        "features": ["pull", "diff", "sync_prompt", "stop", "claspignore", "compat", "openidea", "merge_tool", "manifest_diff",
+            "version_diff"],
         "minPluginVersion": "1.9.0", "minPluginPublicVersion": "1.6.0",
         "minOpenideaPluginVersion": "0.2.0",
     })
@@ -522,6 +523,7 @@ fn the_page_shows_the_card_of_this_window() {
         "Pin",
         "Pull",
         "Diff",
+        "Versions",
         "Push",
         "Run",
         "Stop",
@@ -544,6 +546,7 @@ fn the_page_shows_the_card_of_this_window() {
             "Pin",
             "[Busy...]",
             "[Diff]",
+            "[Versions]",
             "Push",
             "Running...",
             "[Stopping...]",
@@ -558,7 +561,7 @@ fn the_page_shows_the_card_of_this_window() {
     ide.host.set_project_root(Some("D:/work/pinned_one"));
     assert_eq!(ide.page()["card"]["title"], "Pinned One (v7)");
     assert_eq!(ide.card()[0], "Pinned");
-    assert_eq!(ide.card()[8], "[Archive]");
+    assert_eq!(ide.card()[9], "[Archive]");
     ide.host.set_project_root(Some("D:/work/old"));
     assert_eq!(ide.card(), ["Restore", "Del"]);
     ide.host.set_project_root(Some("D:/elsewhere"));
@@ -1264,4 +1267,148 @@ fn a_folder_listed_twice_shows_the_active_entry() {
     // Only archived entries: the first
     s.projects.retain(|p| p.archived);
     assert_eq!(s.at("D:/work/app").unwrap().id, "old");
+}
+
+// ---- Compare Library Versions ----
+
+const LIBRARIES: &str = r#"{ "dependencies": { "libraries": [
+    { "userSymbol": "MASTER", "libraryId": "LIB", "version": "47" }] } }"#;
+
+fn versions(list: Value) -> Value {
+    json!({ "type": "script_versions", "versions": list,
+        "descriptions": { "latest": "Latest version", "60": "Invoice", "47": "" } })
+}
+
+#[test]
+fn an_outdated_library_shows_what_an_update_brings() {
+    let mut ide = Ide::connected();
+    ide.host
+        .add_file(".clasp.json", r#"{ "rootDir": "./src" }"#);
+    ide.host.add_file("src/appsscript.json", LIBRARIES);
+    ide.run("compare-versions", None).unwrap();
+    assert_eq!(ide.host.revealed_views(), ["versions"]);
+    assert_eq!(
+        ide.sent(),
+        json!({ "cmd": "script_versions", "script": "LIB" })
+    );
+    ide.reply(Ok(versions(json!(["latest", "60", "47"]))));
+    let compare = json!({ "cmd": "compare_versions", "script": "LIB", "from": "47", "to": "60" });
+    assert_eq!(ide.sent(), compare, "without a click");
+    let shown = ide.dialog("versions");
+    assert_eq!(
+        shown["sources"],
+        json!(["MASTER (uses version 47)", "This project: My App"])
+    );
+    let labels: Vec<_> = (0..3)
+        .map(|i| shown["versions"][i]["label"].clone())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Latest code (HEAD)",
+            "Version 60: Invoice",
+            "Version 47 (used here)"
+        ]
+    );
+    assert_eq!(
+        (&shown["empty"], &shown["comparable"], &shown["stuck"]),
+        (&json!("Loading..."), &json!(false), &json!(false))
+    );
+    ide.reply(Ok(json!({ "type": "version_diff", "files": [
+        { "path": "a.js", "change": "modified", "fromText": "1", "toText": "2" },
+        { "path": "new.js", "change": "added", "fromText": null, "toText": "n" }] })));
+    let shown = ide.dialog("versions");
+    assert_eq!(
+        shown["status"],
+        "2 files changed from version 47 to version 60."
+    );
+    ide.act("versions", "show", json!({ "file": "new.js" }));
+    let (opened, name) = ide.host.opened_diffs().remove(0);
+    assert_eq!((opened.left, opened.right.as_deref()), (None, Some("n")));
+    assert_eq!(opened.left_label.as_deref(), Some("Version 47"));
+    assert_eq!(name.as_deref(), Some("new.js"));
+
+    // Another pair: the old files are gone until it is compared
+    ide.act("versions", "choose", json!({ "from": "60", "to": "60" }));
+    let shown = ide.dialog("versions");
+    assert_eq!(
+        (&shown["files"], &shown["comparable"], &shown["status"]),
+        (
+            &json!([]),
+            &json!(false),
+            &json!("Choose two different versions.")
+        )
+    );
+    ide.act(
+        "versions",
+        "choose",
+        json!({ "from": "60", "to": "latest" }),
+    );
+    assert_eq!(ide.dialog("versions")["comparable"], true);
+    assert!(ide.main.calls.is_empty(), "only Compare fetches");
+    ide.act("versions", "compare", json!({}));
+    assert_eq!(ide.sent()["to"], "latest");
+
+    // An answer for the library before doesn't show up under another one
+    let late = ide.main.calls.remove(0).then;
+    ide.act("versions", "source", json!({ "source": 1 }));
+    ide.main.answered(
+        late,
+        Ok(json!({ "type": "version_diff", "files": [] })),
+        &ide.host.invocation(),
+    );
+    assert_eq!(
+        ide.dialog("versions")["status"],
+        "Getting the versions of My App..."
+    );
+    assert_eq!(ide.sent()["script"], "S1");
+}
+
+#[test]
+fn a_comparison_that_is_stuck_offers_a_way_on() {
+    let mut ide = Ide::connected();
+    ide.host.add_file("appsscript.json", LIBRARIES);
+    ide.run("compare-versions", None).unwrap();
+    ide.reply(Err("clasp versions failed: no permission"));
+    let shown = ide.dialog("versions");
+    assert_eq!(
+        (&shown["error"], &shown["stuck"]),
+        (&json!(true), &json!(true))
+    );
+    assert!(shown["status"].as_str().unwrap().contains("view access"));
+    ide.act("versions", "script", json!({}));
+    assert_eq!(
+        ide.host.opened_urls(),
+        ["https://script.google.com/home/projects/LIB/edit"]
+    );
+    ide.act("versions", "retry", json!({}));
+    assert_eq!(ide.sent()["cmd"], "script_versions");
+    ide.reply(Ok(versions(json!(["latest"]))));
+    let shown = ide.dialog("versions");
+    assert!(
+        shown["status"]
+            .as_str()
+            .unwrap()
+            .contains("no saved versions")
+    );
+    assert_eq!(
+        (&shown["error"], &shown["stuck"]),
+        (&json!(false), &json!(true))
+    );
+}
+
+#[test]
+fn without_a_manifest_the_project_itself_is_compared() {
+    let mut ide = Ide::connected();
+    ide.run("compare-versions", None).unwrap();
+    assert_eq!(ide.sent()["script"], "S1");
+    let shown = ide.dialog("versions");
+    assert_eq!(shown["sources"], json!(["This project: My App"]));
+    assert!(shown["note"].as_str().unwrap().contains("can't be read"));
+    ide.main.calls.clear();
+
+    let mut old = state();
+    old["features"] = json!(["openidea", "diff"]);
+    ide.receive(old);
+    assert!(text(ide.run("compare-versions", None)).contains("2.19.0"));
 }

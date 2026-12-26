@@ -205,6 +205,7 @@ function compare({ left, right, blocks, editable }) {
 // ---- The dialogs ----
 
 let selectedFile = null;
+let selectedChange = null;
 let lastDiff = null;
 
 const dialogs = {
@@ -468,6 +469,65 @@ const dialogs = {
     ];
   },
 
+  versions(d) {
+    // The keyboard focus finds them again by their id after drawing
+    const choice = (id, items, value, change) => {
+      const node = el("select", { id, disabled: !items.length, on: { change } });
+      node.append(...items.map((item) => el("option", { value: item.id, textContent: item.label, title: item.label })));
+      node.value = value;
+      return node;
+    };
+    const sources = d.sources.map((label, i) => ({ id: String(i), label }));
+    const source = choice("source", sources, String(d.source), () => act("source", { source: Number(source.value) }));
+    const choose = () => act("choose", { from: from.value, to: to.value });
+    const from = choice("from", d.versions, d.from, choose);
+    const to = choice("to", d.versions, d.to, choose);
+    const fields = { "Library:": source, "From:": from, "To:": to };
+    const paths = d.files.map((f) => f.path);
+    if (paths.length && !paths.includes(selectedChange)) selectedChange = paths[0];
+    const open = () => act("show", { file: selectedChange });
+    const files = list({
+      items: d.files,
+      label: (f) => `${f.path}   —   ${f.change}`,
+      empty: d.empty,
+      selected: paths.indexOf(selectedChange),
+      select: (f) => (selectedChange = f.path),
+      open,
+    });
+    // Enter goes on with the next step: compare, then open a file
+    const found = d.files.length > 0;
+    const style = (on) => ({ class: on ? "primary" : "" });
+    const compare = button("Compare", () => act("compare"), { id: "compare", disabled: !d.comparable, ...style(!found) });
+    const show = button("Show Diff", open, {
+      id: "show",
+      disabled: !found,
+      title: "Open the selected file in the diff viewer (the From version on the left)",
+      ...style(found),
+    });
+    primary = found ? show : compare;
+    return [
+      d.note ? text(d.note, "grey") : null,
+      el(
+        "div",
+        { class: "fields" },
+        ...Object.entries(fields).flatMap(([label, node]) => [el("label", { textContent: label, htmlFor: node.id }), node]),
+      ),
+      el("div", { class: `text ${d.error ? "error" : ""}`, role: "status", textContent: d.status || "\u00a0" }),
+      files.node,
+      footer(
+        d.stuck
+          ? [
+              button("Try Again", () => act("retry"), { id: "retry" }),
+              button("Open in Apps Script", () => act("script"), { id: "script" }),
+            ]
+          : [],
+        compare,
+        show,
+        button("Close", close, { id: "close" }),
+      ),
+    ];
+  },
+
   question({ title, name, question, files = [], hint, link, diff, buttons, cancel }) {
     const texts = diff && compare(diff);
     const answer = (id) => act(id, texts && diff.editable ? { text: texts.get() } : {});
@@ -597,9 +657,10 @@ function show(dialog) {
   primary = null;
   idle = () => primary && (primary.disabled = false);
   const scrolled = root.querySelector(".list")?.scrollTop ?? 0;
+  const focused = document.activeElement?.id;
   root.replaceChildren(...dialogs[dialog.kind](dialog).filter(Boolean));
   if (dialog.kind === "diff") root.querySelector(".list").scrollTop = scrolled;
-  else root.querySelector("[autofocus]")?.focus();
+  else (document.getElementById(focused) ?? root.querySelector("[autofocus]"))?.focus();
 }
 
 document.addEventListener("keydown", (e) => {

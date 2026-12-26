@@ -6,6 +6,7 @@ use crate::model::{
     ClaspIgnore, Diff, DiffFile, Fetched, MergeFile, MergeInfo, ProjectItem, ScriptMatch, Settings,
     name_from_path, normalize, slashes,
 };
+use crate::versions::VersionsPanel;
 use crate::{FormReply, Main, STORE_URL, Then, compat, fail, post, root_of, save_all};
 use openidea_plugin::views::ViewEvent;
 use openidea_plugin::{Error, FileDiff, Invocation, host};
@@ -36,6 +37,7 @@ pub enum Dialog {
     },
     Settings,
     Diff(DiffPanel),
+    Versions(VersionsPanel),
     Merge {
         project: ProjectItem,
         file: MergeFile,
@@ -109,6 +111,13 @@ impl Panel {
     pub fn diff(&mut self) -> Option<&mut DiffPanel> {
         match &mut self.open.get_mut("diff")?.dialog {
             Dialog::Diff(panel) => Some(panel),
+            _ => None,
+        }
+    }
+
+    pub fn versions(&mut self) -> Option<&mut VersionsPanel> {
+        match &mut self.open.get_mut("versions")?.dialog {
+            Dialog::Versions(panel) => Some(panel),
             _ => None,
         }
     }
@@ -205,7 +214,7 @@ fn window_of(name: &str) -> bool {
 impl Main {
     // ---- Opening and closing ----
 
-    fn panel(&mut self, ctx: &Invocation) -> &mut Panel {
+    pub fn panel(&mut self, ctx: &Invocation) -> &mut Panel {
         self.panels.entry(root_of(ctx)).or_default()
     }
 
@@ -259,7 +268,7 @@ impl Main {
         }
     }
 
-    fn redraw(&mut self, ctx: &Invocation, view: &str) {
+    pub fn redraw(&mut self, ctx: &Invocation, view: &str) {
         if self.panel(ctx).open.contains_key(view) {
             post(view, &json!({ "op": "changed" }));
         }
@@ -327,6 +336,7 @@ impl Main {
                 json!({ "kind": "settings", "settings": state.settings, "defaults": defaults })
             }
             Dialog::Diff(panel) => self.diff_content(panel),
+            Dialog::Versions(panel) => panel.content(),
             Dialog::Merge { file, theirs, .. } => {
                 let [left, base, right] =
                     [&file.local, &file.base, &file.theirs].map(|t| merge::unix(t));
@@ -606,6 +616,7 @@ impl Main {
                 self.form_call(ctx, view, id, FormReply::Saved("Settings Error"), message)
             }
             Dialog::Diff(panel) => self.act_on_diff(ctx, panel, action, &text("file")),
+            Dialog::Versions(_) => self.act_on_versions(ctx, action, message),
             Dialog::Merge { project, file, .. } => {
                 // Not trimmed: it is the whole file
                 let result = message["text"].as_str().ok_or("The page sent no result.")?;

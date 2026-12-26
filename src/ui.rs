@@ -31,6 +31,7 @@ fn project_card(s: &State, p: &ProjectItem) -> Value {
     let busy = s.is_busy(p);
     let running = s.running.contains(&p.id);
     let stopping = s.stopping.contains(&p.id);
+    let no_versions = compat::missing(s, compat::VERSION_DIFF, "Comparing versions");
     let no_diff = compat::missing(s, compat::DIFF, "Diff");
     json!({
         "key": key, "title": p.name(), "tip": p.path,
@@ -53,6 +54,12 @@ fn project_card(s: &State, p: &ProjectItem) -> Value {
                 "id": "diff", "label": "Diff", "enabled": no_diff.is_none(),
                 "tip": no_diff.as_deref().unwrap_or(
                     "Compare local files with Google; Merge, Stash, Pull or Push from there",
+                ),
+            },
+            {
+                "id": "compare-versions", "label": "Versions", "enabled": no_versions.is_none(),
+                "tip": no_versions.as_deref().unwrap_or(
+                    "See what changed between two versions of a library, or of this project",
                 ),
             },
             button("push", "Push"),

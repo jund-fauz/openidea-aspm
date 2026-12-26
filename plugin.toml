@@ -1,12 +1,12 @@
 id = "jund-fauz.aspm"
 name = "ASPM"
-version = "0.6.2"
+version = "0.7.0"
 description = "Controls the ASPM Windows desktop app (Apps Script Project Manager) from OpenIDEA: pull, push, diff, merge, stash and run Google Apps Script projects."
 authors = ["jund-fauz"]
 license = "GPL-3.0-only"
 categories = ["tools"]
 icon = "icon.svg"
-change-notes = "0.6.2: the Diff dialog no longer shows the old list of files while it compares again. 0.6.1: when ASPM lists a folder twice, the entry that is not archived is used, so its buttons are no longer replaced by Restore and Del. 0.6.0: every dialog of the WebStorm plugin, including a three-way merge; ASPM's questions and merge conflicts open their dialog by themselves in the window of the project; the log shows only this window's project, and no longer ends up in another window. Needs permission to write project files, for the merge. 0.5.0: the tool window looks like the one of the WebStorm plugin, with the project of this window, its buttons and the live log; questions about appsscript.json show what differs and can take Google's version (needs ASPM 2.14.0). 0.4.0: new icon in a solid color. 0.3.0: the plugin id is now jund-fauz.aspm, so remove the old internal-tools.aspm after installing this one. 0.2.0: commands go straight to ASPM instead of through PowerShell; needs ASPM 2.13.0. 0.1.0: first version, ported from the WebStorm plugin ASPM 1.12.1."
+change-notes = "0.7.0: compare two versions of a library the project uses, or of the project itself, with Versions in the tool window or Compare Library Versions in the Tools menu (needs ASPM 2.19.0). 0.6.2: the Diff dialog no longer shows the old list of files while it compares again. 0.6.1: when ASPM lists a folder twice, the entry that is not archived is used, so its buttons are no longer replaced by Restore and Del. 0.6.0: every dialog of the WebStorm plugin, including a three-way merge; ASPM's questions and merge conflicts open their dialog by themselves in the window of the project; the log shows only this window's project, and no longer ends up in another window. Needs permission to write project files, for the merge. 0.5.0: the tool window looks like the one of the WebStorm plugin, with the project of this window, its buttons and the live log; questions about appsscript.json show what differs and can take Google's version (needs ASPM 2.14.0). 0.4.0: new icon in a solid color. 0.3.0: the plugin id is now jund-fauz.aspm, so remove the old internal-tools.aspm after installing this one. 0.2.0: commands go straight to ASPM instead of through PowerShell; needs ASPM 2.13.0. 0.1.0: first version, ported from the WebStorm plugin ASPM 1.12.1."
 engines.openidea = "^1.25"
 wasm = "dist/plugin.wasm"
 # The connection reports push and sync questions, so it is opened without waiting for a command.
@@ -86,6 +86,14 @@ height = 500
 modeless = true
 
 [[contributes.dialogs]]
+id = "versions"
+title = "Compare Library Versions"
+web = "web/dialog.html"
+width = 720
+height = 500
+modeless = true
+
+[[contributes.dialogs]]
 id = "merge"
 title = "Merge"
 web = "web/dialog.html"
@@ -144,6 +152,12 @@ icon = "git-pull"
 [[contributes.commands]]
 id = "diff"
 title = "Diff / Merge / Stash Current Project..."
+category = "ASPM"
+icon = "diff"
+
+[[contributes.commands]]
+id = "compare-versions"
+title = "Compare Library Versions..."
 category = "ASPM"
 icon = "diff"
 
@@ -275,6 +289,10 @@ command = "pull"
 [[contributes.menus]]
 menu = "tools"
 command = "diff"
+
+[[contributes.menus]]
+menu = "tools"
+command = "compare-versions"
 
 [[contributes.menus]]
 menu = "tools"

@@ -19,11 +19,14 @@ pub const DIFF: &str = "diff";
 pub const MERGE_TOOL: &str = "merge_tool";
 /// Questions carry both `appsscript.json` texts, and take the answer `use_remote`.
 pub const MANIFEST_DIFF: &str = "manifest_diff";
+/// ASPM lists the versions of any script, and compares two of them.
+pub const VERSION_DIFF: &str = "version_diff";
 
 /// The first app with `feature`.
 fn since(feature: &str) -> Req {
     match feature {
         MANIFEST_DIFF => Req("2.14.0", "2.6.0"),
+        VERSION_DIFF => Req("2.19.0", "2.8.0"),
         _ => MIN_APP,
     }
 }

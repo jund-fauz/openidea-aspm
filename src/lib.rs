@@ -14,6 +14,7 @@ mod tests;
 #[cfg(test)]
 mod tests_link;
 mod ui;
+mod versions;
 
 use dialogs::{Ask, Dialog, Panel};
 use link::Call;
@@ -52,6 +53,8 @@ enum Then {
         project: ProjectItem,
         file: String,
     },
+    /// For the Compare Library Versions dialog, when it still waits for this request.
+    Versions(u64),
     /// For the dialog with this id.
     Form {
         view: String,
@@ -304,8 +307,8 @@ impl Main {
         self.require(compat::OPENIDEA, "This plugin")?;
         // The slow ones talk to Google
         let timeout = match message["cmd"].as_str() {
-            Some("diff") => 120_000,
-            Some("fetch_info") => 45_000,
+            Some("diff" | "compare_versions") => 120_000,
+            Some("fetch_info" | "script_versions") => 45_000,
             _ => 30_000,
         };
         let id = format!("call-{}", self.new_id());
@@ -392,6 +395,7 @@ impl Main {
                 let merge = serde_json::from_value::<Diff>(v).unwrap_or_default().merge;
                 self.open_merge(ctx, project, &merge.unwrap_or_default(), &file);
             }
+            (Then::Versions(id), answer) => self.versions_answered(ctx, id, answer),
             (Then::Form { view, id, reply }, answer) => {
                 self.form_answered(ctx, &view, id, reply, answer)
             }
@@ -565,6 +569,10 @@ impl Main {
                 let p = self.target(ctx, arg)?;
                 save_all()?;
                 self.open_diff(ctx, p, false)
+            }
+            "compare-versions" => {
+                let p = self.target(ctx, arg)?;
+                self.open_versions(ctx, &p)
             }
             "run" => {
                 let p = self.target(ctx, arg)?;
